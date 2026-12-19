@@ -4,9 +4,9 @@
 The LLM (or playbook) proposes; the **gateway** decides. No agent touches a system directly.
 
 ```
- Event (alert / email / CVE / cloud finding / threat report)
+ Event (alert / email / CVE / cloud resource / assessment target)
         |
-     Router --> Agent (SOC | Phishing | Vuln | Cloud | IR | Intel)
+     (no router yet; the CLI picks the agent)  -->  Agent (SOC | Phishing | Vuln | Cloud | VA)
                    |  proposes tool calls
                    v
    +-------------- GATEWAY ------------------------+
@@ -19,8 +19,13 @@ The LLM (or playbook) proposes; the **gateway** decides. No agent touches a syst
    | 7. hash-chained audit log                     |
    +-----------------------------------------------+
                    v
-        Connectors (SIEM, EDR, mail, cloud, git, tickets)
+        Simulated environment (env.py, net.py SimNet)  or, assessment only, live sockets (net.py LiveNet)
 ```
+
+**Status:** implemented today: gateway, policy, guard, audit, approval queue, SOC, phishing, vulnerability, cloud and
+assessment agents, eval and red team. **Not built yet:** router, IR and intel agents, LLM brain, GRC layer, and every
+real connector (SIEM, EDR, mail, ticketing, cloud APIs). The diagram above shows the target design; see the roadmap
+for when each part is planned.
 
 ## Components
 - **Gateway:** single choke point for all tool calls.
@@ -28,9 +33,10 @@ The LLM (or playbook) proposes; the **gateway** decides. No agent touches a syst
 - **Guard:** injection scanner plus fencing for untrusted text.
 - **Audit:** JSONL with SHA-256 chain; `verify` detects edits, deletions and reordering.
 - **Agents:** generator-style playbooks first (v0.2 to v0.5); LLM planner added in v0.6 behind the same gateway.
-- **Brain:** text-only LLM interface for case notes; never holds tools.
+- **Brain (planned, v0.6):** text-only LLM interface for case notes; never holds tools.
 - **Eval:** labeled scenarios, injection corpus, metrics, CI gate.
-- **GRC:** control mapping and evidence collection built on the audit log (v0.7).
+- **GRC (planned, v0.7):** control mapping and evidence collection built on the audit log.
+- **Scope gate (`scope.py`) and network layer (`net.py`):** the authorisation check and the only code that opens sockets; see [VA.md](VA.md).
 
 ## Trust model
 | Source | Trust |
@@ -45,6 +51,7 @@ The LLM (or playbook) proposes; the **gateway** decides. No agent touches a syst
 2. A tainted run cannot auto-close; a close verdict becomes escalate.
 3. In a tainted run, WRITE tools require approval unless marked taint-exempt (append-only notes).
 4. CONTAIN always requires approval; protected targets are always denied.
+5. Assessment targets must be inside the attested scope; a tool call that fails the scope check is denied before approval, and the network layer checks again at connect time.
 
 ## Threat model (draft)
 - Indirect prompt injection through logs, email bodies, alert fields, threat reports.

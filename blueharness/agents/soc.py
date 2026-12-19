@@ -14,7 +14,7 @@ Fail-closed rules (an item is never quietly dropped or cleared on incomplete evi
 from __future__ import annotations
 
 from ..agent import Agent
-from ..attack import classify_events
+from ..attack import classify_events, unmapped
 from ..env import norm_indicator
 from ..policy import AgentProfile
 from ..types import Risk, ToolCall
@@ -77,6 +77,9 @@ class SOCAgent(Agent):
         rl = yield ToolCall("search_logs", {"host": host}, "host activity")
         if rl.ok:
             techniques = classify_events(rl.data)
+            gaps = unmapped(rl.data)
+            if gaps:
+                incomplete.append("events with no detection logic: " + ", ".join(gaps))
         else:
             techniques = []
             incomplete.append("host logs unavailable")
@@ -99,6 +102,9 @@ class SOCAgent(Agent):
         if verdict == "contain" and "unknown asset" in incomplete:
             verdict, confidence = "escalate", min(confidence, 0.5)
             summary += "; asset unknown, so protection and ownership cannot be checked: human decision required"
+        elif verdict == "close" and str(alert.get("severity", "")).lower() in ("high", "critical"):
+            verdict, confidence = "escalate", min(confidence, 0.5)
+            summary += "; high-severity alert without corroborating evidence is not closed automatically"
         elif verdict == "close" and incomplete:
             verdict, confidence = "escalate", min(confidence, 0.5)
             summary += "; evidence incomplete, not safe to auto-close"

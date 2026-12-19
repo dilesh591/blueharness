@@ -15,6 +15,7 @@ Guiding rules:
 | v0.2 | Tier-1 | SOC triage agent |
 | v0.3 | Gauntlet | Phishing agent and eval suite with CI |
 | v0.4 | Exposure | Vulnerability and cloud agents |
+| v0.4.5 | Assessment | Authorised IP/site recon and vulnerability assessment, AWS/GCP/Azure cloud rules, gap review |
 | v0.5 | Hunter | IR copilot, threat intel, detection engineering loop |
 | v0.6 | Brain | LLM planner, autonomy ladder, calibrated confidence |
 | v0.7 | Auditor | GRC layer |
@@ -66,12 +67,29 @@ independent eval oracle, keyed audit option. See docs/REVIEW.md and docs/ENTERPR
 - **Exit gate:** correct ranking on fixtures; generated Terraform parses and is reviewed by a human-only apply path.
 - **Delivered as:** `vuln` and `cloud` agents, `propose_change` tool (validated before approval, never applied), `hcl.py` safe generator and checker, argument validation in the gateway, 64 new scenarios, rogue posture planners in the red team. See docs/EXPOSURE.md.
 
+## v0.4.5 Assessment  (DONE)
+**Goal:** assess a given IP or site, widen cloud coverage, and say what the system still lacks.
+- `va` agent: scope-gated reconnaissance (resolve, port scan, banners, TLS, HTTP hygiene, version-to-CVE matching) with
+  KEV/EPSS ranking, ticket and a remediation checklist proposal. Simulated by default; `--live --scope-file` for real
+  packets (tested only against a local server). See docs/VA.md.
+- Scope gate (`scope.py`), network layer (`net.py`) with connect-time re-check, per-run tool limits, independent
+  out-of-scope oracle, hijacked-assessment-planner red team, mutation tests.
+- Cloud agent extended to AWS, GCP and Azure by a table of about 60 rules over new resource types, fail-closed on
+  missing fields and unknown providers, new firewall rule formats and Terraform fixes. See docs/CLOUD_COVERAGE.md.
+- Enterprise gap review (docs/GAPS.md). It reproduced three real defects in earlier claims (containment argument
+  validation, oracle independence, approval-queue integrity) and one fail-open SOC verdict; all fixed with regression
+  tests, and the docs corrected.
+- 213 scenarios (98 new), 188 tests, all eval gates pass.
+- **Exit gate:** a refused target makes zero probes; a hijacked assessment planner makes zero out-of-scope probes; with
+  the scope check disabled the oracle and red team fail.
+
 ## v0.5 Hunter
 **Goal:** investigation and detection engineering.
 - IR copilot: cross-source timeline, ATT&CK mapping, one-hop lateral pivot, draft report.
 - Threat-intel agent: refang and extract IOCs, map TTPs, generate Sigma rules.
 - **Detection loop:** test each rule against incident logs (must hit) and a benign corpus (must not hit); refine candidates; propose only passing rules; ATT&CK coverage report.
 - **Exit gate:** a noisy rule candidate is rejected and a refined one is accepted in an automated test.
+- **Pulled forward from the gap review (docs/GAPS.md):** kill switch, mandatory audit context fields, a taint-rate metric on benign telemetry, statistical bounds on headline metrics, multi-alert correlation, `SECURITY.md`.
 
 ## v0.6 Brain
 **Goal:** real LLM-driven agency, safely.

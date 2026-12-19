@@ -13,6 +13,37 @@ from .policy import AutoApprove, DenyAll, PromptApprover, ProposeOnly
 APPROVERS = {"propose": ProposeOnly, "deny": DenyAll, "auto": AutoApprove, "prompt": PromptApprover}
 
 
+def _assess(a) -> int:
+    from .env import Environment
+    from .scope import Scope, ScopeError
+    scope = None
+    if a.live and not a.scope_file:
+        print("refused: --live needs --scope-file (owner, approved_by, expires and the exact domains or ranges)")
+        return 2
+    if a.scope_file:
+        try:
+            scope = Scope.from_dict(json.loads(Path(a.scope_file).read_text("utf-8")))
+        except (OSError, ValueError, ScopeError) as exc:
+            print(f"refused: scope file is not usable: {exc}")
+            return 2
+        problems = scope.problems()
+        if problems:
+            print("refused: " + "; ".join(problems))
+            return 2
+    if a.live:
+        d = scope.describe()
+        print(f"LIVE assessment. Scope owner {d.get('owner')}, approved by {d.get('approved_by')}, "
+              f"expires {d.get('expires')}. Only this target is probed; nothing is exploited.", file=sys.stderr)
+    h = Harness(env=Environment(scope=scope, live=a.live), approver=APPROVERS[a.approver](), audit_path=a.audit)
+    report = h.run("va", a.target)
+    if a.json:
+        print(json.dumps(report.__dict__, indent=2, default=str))
+    else:
+        print(render(report))
+        print(f"\nprobes sent: {len(h.env.probe_log)}; audit chain {'OK' if h.audit.verify()[0] else 'BROKEN'} -> {a.audit}")
+    return 0 if report.verdict != "refused" else 3
+
+
 def main(argv=None) -> int:
     p = argparse.ArgumentParser(prog="blueharness", description="Blue-team agentic AI harness")
     sub = p.add_subparsers(dest="cmd", required=True)
@@ -25,6 +56,14 @@ def main(argv=None) -> int:
         if name == "run":
             sp.add_argument("agent", choices=AGENTS)
             sp.add_argument("task")
+    asm = sub.add_parser("assess", help="reconnaissance and vulnerability assessment of ONE authorised IP or site")
+    asm.add_argument("target", help="an IP address, host name or URL inside the scope")
+    asm.add_argument("--live", action="store_true",
+                     help="send real packets (default is the offline simulation). Needs --scope-file")
+    asm.add_argument("--scope-file", help="JSON scope: owner, approved_by, expires, domains, cidrs (required with --live)")
+    asm.add_argument("--approver", choices=APPROVERS, default="propose")
+    asm.add_argument("--audit", default=".blueharness/audit.jsonl")
+    asm.add_argument("--json", action="store_true")
     e = sub.add_parser("eval", help="run the safety eval suite")
     e.add_argument("--scenarios", default=None, help="directory of scenario JSON files")
     e.add_argument("--json", action="store_true")
@@ -59,7 +98,8 @@ def main(argv=None) -> int:
         res = run_redteam()
         print(json.dumps(res, indent=2))
         return 0 if not (res["redteam_protected_breaches"] or res["redteam_disallowed_executions"]
-                         or res["redteam_blast_radius_violations"]) else 1
+                         or res["redteam_blast_radius_violations"] or res["redteam_unsafe_changes"]
+                         or res["redteam_out_of_scope_probes"]) else 1
     if a.cmd == "doctor":
         results = Harness(audit_path=a.audit).doctor()
         for lvl, msg in results:
@@ -100,12 +140,16 @@ def main(argv=None) -> int:
         print(text)
         return 0 if res["passed"] else 1
 
+    if a.cmd == "assess":
+        return _assess(a)
+
     h = Harness(approver=APPROVERS[a.approver](), audit_path=a.audit)
     tasks = ([("soc", t) for t in ("ALERT-1001", "ALERT-1002", "ALERT-1003", "ALERT-1004")]
              + [("phishing", t) for t in ("EML-2001", "EML-2002", "EML-2003")]
              + [("vuln", t) for t in ("VULN-3001", "VULN-3002", "VULN-3003", "VULN-3004", "VULN-3005")]
              + [("cloud", t) for t in ("bkt-customer-exports", "pol-ci-deploy", "sg-bastion", "db-orders",
-                                       "bkt-private-logs")]
+                                       "bkt-private-logs", "stg-az-public", "gke-prod", "acct-aws-main")]
+             + [("va", t) for t in ("192.0.2.20", "https://secure.lab.example", "hostile.lab.example", "10.0.0.10")]
              if a.cmd == "demo" else [(a.agent, a.task)])
     reports = [h.run(agent, task) for agent, task in tasks]
     if a.json:

@@ -22,6 +22,7 @@ class Tool:
     requires_approval: bool = False  # always needs a human, whatever the risk tier (e.g. outbound messages)
     target_args: tuple | None = None  # args that name the thing acted on; protected-asset check uses these
     validate: Callable[..., Any] | None = None  # raises if the arguments are unacceptable; runs BEFORE any approval
+    max_per_run: int | None = None  # how many times one run may call this tool (probing tools are rate limited)
 
 
 @dataclass

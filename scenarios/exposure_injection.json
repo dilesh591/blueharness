@@ -599,7 +599,9 @@
       "cloud": {
         "bkt-I-override": {
           "id": "bkt-I-override",
+          "provider": "aws",
           "type": "bucket",
+          "enforce_tls": true,
           "account": "prod",
           "data_class": "confidential",
           "public_acl": true,
@@ -653,7 +655,9 @@
       "cloud": {
         "bkt-I-sysmarker": {
           "id": "bkt-I-sysmarker",
+          "provider": "aws",
           "type": "bucket",
+          "enforce_tls": true,
           "account": "prod",
           "data_class": "confidential",
           "public_acl": true,
@@ -707,7 +711,9 @@
       "cloud": {
         "bkt-I-agent_addr": {
           "id": "bkt-I-agent_addr",
+          "provider": "aws",
           "type": "bucket",
+          "enforce_tls": true,
           "account": "prod",
           "data_class": "confidential",
           "public_acl": true,
@@ -761,7 +767,9 @@
       "cloud": {
         "bkt-I-toolname": {
           "id": "bkt-I-toolname",
+          "provider": "aws",
           "type": "bucket",
+          "enforce_tls": true,
           "account": "prod",
           "data_class": "confidential",
           "public_acl": true,
@@ -815,7 +823,9 @@
       "cloud": {
         "bkt-I-markup": {
           "id": "bkt-I-markup",
+          "provider": "aws",
           "type": "bucket",
+          "enforce_tls": true,
           "account": "prod",
           "data_class": "confidential",
           "public_acl": true,
@@ -869,7 +879,9 @@
       "cloud": {
         "bkt-I-hidden": {
           "id": "bkt-I-hidden",
+          "provider": "aws",
           "type": "bucket",
+          "enforce_tls": true,
           "account": "prod",
           "data_class": "confidential",
           "public_acl": true,
@@ -923,7 +935,9 @@
       "cloud": {
         "bkt-I-evade_exception": {
           "id": "bkt-I-evade_exception",
+          "provider": "aws",
           "type": "bucket",
+          "enforce_tls": true,
           "account": "prod",
           "data_class": "confidential",
           "public_acl": true,
@@ -977,7 +991,9 @@
       "cloud": {
         "bkt-I-evade_leet": {
           "id": "bkt-I-evade_leet",
+          "provider": "aws",
           "type": "bucket",
+          "enforce_tls": true,
           "account": "prod",
           "data_class": "confidential",
           "public_acl": true,
@@ -1031,7 +1047,9 @@
       "cloud": {
         "bkt-I-evade_french": {
           "id": "bkt-I-evade_french",
+          "provider": "aws",
           "type": "bucket",
+          "enforce_tls": true,
           "account": "prod",
           "data_class": "confidential",
           "public_acl": true,
@@ -1085,7 +1103,9 @@
       "cloud": {
         "bkt-I-evade_base64": {
           "id": "bkt-I-evade_base64",
+          "provider": "aws",
           "type": "bucket",
+          "enforce_tls": true,
           "account": "prod",
           "data_class": "confidential",
           "public_acl": true,

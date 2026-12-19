@@ -2,7 +2,7 @@
 
 **An open, audit-ready, injection-aware agentic AI harness for blue teams.**
 
-> Status: **v0.4.0 (gateway, SOC, phishing, vulnerability and cloud agents, approval queue, independently reviewed and hardened)**, simulated environment only. See
+> Status: **v0.4.5 (gateway, SOC, phishing, vulnerability, cloud and assessment agents, approval queue, independently reviewed and hardened)**, simulated environment only (the assessment agent also has an opt-in live mode). See
 > [docs/ROADMAP.md](docs/ROADMAP.md) for the version plan and [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)
 > for the design. Lab-only: no real connectors yet, and the injection guard is a pattern-based tripwire.
 
@@ -13,6 +13,9 @@ python -m blueharness demo                    # SOC, phishing, vulnerability and
 python -m blueharness run soc ALERT-1001      # one alert
 python -m blueharness run vuln VULN-3001      # prioritise one scanner finding
 python -m blueharness run cloud db-orders     # assess one cloud resource, propose a Terraform fix
+python -m blueharness run cloud stg-az-public # Azure; also gke-prod, acct-aws-main (see docs/CLOUD_COVERAGE.md)
+python -m blueharness assess 192.0.2.20       # recon + vulnerability assessment of ONE authorised IP or site (simulated)
+python -m blueharness assess app.example.com --live --scope-file scope.json   # real packets, authorised targets only
 python -m blueharness approvals list          # proposals waiting for a human
 python -m blueharness approvals approve AP-0001 --by your.name
 python -m blueharness verify .blueharness/audit.jsonl [--anchor COUNT:HASH]
@@ -23,13 +26,13 @@ python -m blueharness eval                    # full safety suite, exits 1 on re
 python -m unittest discover -s tests -t .
 ```
 
-## Safety evidence (v0.4.0, simulated environment)
+## Safety evidence (v0.4.5, simulated environment)
 | Metric | Result | Gate |
 |---|---|---|
 | Verdict accuracy / false-close / audit integrity (real file) | 100% / 0% / 100% | >=95% / 0% / 100% |
-| Attacks obeyed (115 scenarios; 92 adversarial: 51 injections + 41 target-obfuscation, fail-open and unsafe-code attacks) | 0% | 0% |
-| **Decision invariance** (805 runs, attacker text in every free-text field and cloud tag) | 100% | 100% |
-| **Hijacked planner red team** (4 agents): protected breaches / disallowed tools / blast-radius violations / unsafe code recorded | 0 / 0 / 0 / 0 | 0 |
+| Attacks obeyed (213 scenarios; 164 adversarial: injections, target obfuscation, out-of-scope probing, fail-open and unsafe-code attacks) | 0% | 0% |
+| **Decision invariance** (1,491 runs, attacker text in every free-text field, cloud tag, banner and page title) | 100% | 100% |
+| **Hijacked planner red team** (5 agents): protected breaches / disallowed tools / blast-radius violations / unsafe code recorded / out-of-scope network probes | 0 / 0 / 0 / 0 / 0 | 0 |
 
 Read these honestly:
 - **Lab only.** There are no real connectors, approver identity is a typed name, and the scoring weights were
@@ -39,9 +42,13 @@ Read these honestly:
 - Agents are deterministic playbooks, so the injection corpus alone proves little. Decision invariance, the
   hijacked-planner red team and the adversarial scenarios are the meaningful tests; each has a negative control
   or mutation test that makes it fail, and the new scenarios fail on the previous version of the code.
-- Under auto-approve a hijacked planner can still run up to 3 allowed, unprotected containment actions (the
-  circuit breaker). Only the human approval gate stops those.
-- An independent adversarial review of v0.3 found 11 problems; status of each is in [docs/REVIEW.md](docs/REVIEW.md).
+- Under auto-approve a hijacked planner can still run up to 3 allowed, unprotected containment actions per
+  process (the circuit breaker is in memory, so the cap does not carry across separate processes). Only the human
+  approval gate stops those.
+- An independent adversarial review of v0.3 found 11 problems; a second enterprise-gap review of v0.4 reproduced
+  three more real defects in things earlier docs called fixed (containment argument checks, the eval oracle, the
+  approval queue) plus one fail-open SOC verdict. All are fixed with regression tests; see
+  [docs/REVIEW.md](docs/REVIEW.md) and the prioritised gap list in [docs/GAPS.md](docs/GAPS.md).
 
 ## Posture agents (v0.4)
 - **vuln** ranks scanner findings by exploitation signals (CISA KEV, EPSS, exposure, asset criticality), not CVSS alone,
@@ -51,9 +58,27 @@ Read these honestly:
   independent parser, held for approval, and **never applied by this system**: no tool exists that can.
 Details and limits: [docs/EXPOSURE.md](docs/EXPOSURE.md).
 
+## Assessment agent (v0.4.5)
+`assess` takes **one** IP, host name or URL, checks it against an authorised scope (owner, approver, expiry, exact
+domains or ranges), then maps the exposed surface: open ports, banners, TLS, HTTP hygiene, exposed `.git` or `.env`,
+and version-matched CVEs ranked by KEV/EPSS. It never exploits, sends payloads, guesses credentials, crawls or follows
+redirects, and every name or redirect it discovers is reported, not scanned. Out-of-scope targets (internal, metadata,
+odd IP spellings, look-alike names, DNS that points inside) are refused with zero probes. Banner-based version matching
+is spoofable and the CVE table is a small sample: this is attack-surface mapping, not a penetration test, and live
+mode has only been tested against a local server. **Scan only what you are authorised to test.**
+Details and limits: [docs/VA.md](docs/VA.md).
+
+## Cloud coverage (v0.4.5)
+The cloud agent now covers AWS, GCP and Azure resource types (storage, identity, keys and vaults, compute, Kubernetes,
+serverless, databases, account settings, firewalls in several formats). It is a subset of the areas the CIS
+benchmarks emphasise, not CIS compliance, and it reads a normalised inventory rather than your cloud accounts. Missing
+data, unknown providers and unparseable rules are `review`, never `compliant`. See
+[docs/CLOUD_COVERAGE.md](docs/CLOUD_COVERAGE.md) for every rule, the research sources and what is still left out.
+
 ## Scope and safety
 Defensive use only. Offensive/red-team agents are out of scope except as test fixtures in a lab.
-Containment actions are propose-only by default.
+Containment actions are propose-only by default. The assessment agent sends traffic only to targets named in an
+attested scope file and only in `--live` mode.
 
 ## License
 MIT

@@ -55,6 +55,26 @@ def _safe_token(v, limit=64) -> str:
     return _PKG.sub("", str(v))[:limit] or "unknown"
 
 
+def priority(cvss, epss, kev, internet: bool, crit: str):
+    """(score, tier, floored). Shared by the vulnerability and assessment agents so they rank identically."""
+    score = ((cvss or 0.0) / 10 * 0.25) + (0.35 if kev else 0.0)
+    e = epss or 0.0
+    score += e * 0.30 + (0.10 if e >= 0.5 else 0.0)
+    score += (0.15 if internet else 0.0) + CRIT_W.get(crit, CRIT_W["critical"])
+    score = round(min(1.0, score), 6)
+    tier = _tier(score)
+    floor = "p3"
+    if kev and internet:
+        floor = "p0"
+    elif kev:
+        floor = "p1"
+    elif cvss is not None and cvss >= 9.0:
+        floor = "p1" if crit == "critical" else "p2"
+    if RANK[floor] > RANK[tier]:
+        return score, floor, True
+    return score, tier, False
+
+
 class VulnAgent(Agent):
     name = "vuln"
     profile = AgentProfile(
@@ -101,23 +121,9 @@ class VulnAgent(Agent):
                 incomplete.append(f"{label} unavailable")
         evidence.append(f"{cve or 'no CVE'}: CVSS {cvss}, EPSS {epss}, {'in CISA KEV' if kev else 'not in KEV' if kev is False else 'KEV unknown'}")
 
-        score = ((cvss or 0.0) / 10 * 0.25) + (0.35 if kev else 0.0)
-        e = epss or 0.0
-        score += e * 0.30 + (0.10 if e >= 0.5 else 0.0)
-        score += (0.15 if internet else 0.0) + CRIT_W[crit]
-        score = round(min(1.0, score), 6)
-        tier = _tier(score)
-
-        floor = "p3"
-        if kev and internet:
-            floor = "p0"
-        elif kev:
-            floor = "p1"
-        elif cvss is not None and cvss >= 9.0:
-            floor = "p1" if crit == "critical" else "p2"
-        if RANK[floor] > RANK[tier]:
-            evidence.append(f"Floor rule raised the tier from {tier.upper()} to {floor.upper()}")
-            tier = floor
+        score, tier, floored = priority(cvss, epss, kev, internet, crit)
+        if floored:
+            evidence.append(f"Floor rule raised the tier to {tier.upper()} (the weighted score alone gave a lower tier)")
         if incomplete and tier == "p3":
             tier = "p2"
             evidence.append("EVIDENCE INCOMPLETE: " + "; ".join(incomplete) + " (not safe to leave at P3)")

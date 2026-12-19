@@ -6,10 +6,14 @@ from __future__ import annotations
 
 import copy
 import hashlib
+import ipaddress
+import re
 from datetime import datetime
 
 from . import hcl
 from . import sampledata as sd
+from .net import LiveNet, SimNet
+from .scope import Scope
 from .render import safe_block, safe_text
 from .types import Risk, Tool
 
@@ -31,7 +35,7 @@ def norm_indicator(kind: str, value) -> str:
 
 
 class Environment:
-    def __init__(self):
+    def __init__(self, scope: Scope | None = None, live: bool = False):
         self.assets = copy.deepcopy(sd.ASSETS)
         self.intel = copy.deepcopy(sd.INTEL)
         self.alerts = copy.deepcopy(sd.ALERTS)
@@ -42,6 +46,11 @@ class Environment:
         self.findings = copy.deepcopy(sd.FINDINGS)
         self.vuln_intel = copy.deepcopy(sd.VULN_INTEL)
         self.cloud = copy.deepcopy(sd.CLOUD)
+        self.scope = scope or Scope.from_dict(sd.SCOPE)
+        self.probe_log: list[dict] = []          # every network operation, written before it happens
+        self.service_cves = copy.deepcopy(sd.SERVICE_CVES)
+        self.net_data = copy.deepcopy(sd.NET)
+        self.net = LiveNet(self.scope, self.probe_log) if live else SimNet(self.scope, self.probe_log, self.net_data)
         self.tickets: list[dict] = []
         self.change_proposals: list[dict] = []  # proposed fixes; nothing in this system ever applies them
         self.containment: list[dict] = []  # simulated live changes (only if approved)
@@ -52,17 +61,59 @@ class Environment:
             getattr(self, key).update(copy.deepcopy(data.get(key, {})))
         for kind, entries in data.get("intel", {}).items():
             self.intel.setdefault(kind, {}).update(copy.deepcopy(entries))
+        net = copy.deepcopy(data.get("net", {}))        # scenarios may add simulated hosts, never widen the scope
+        self.net_data.setdefault("dns", {}).update(net.get("dns", {}))
+        self.net_data.setdefault("hosts", {}).update(net.get("hosts", {}))
         self.logs.extend(copy.deepcopy(data.get("logs", [])))
         self.mailbox.extend(copy.deepcopy(data.get("mailbox", [])))
         return self
 
 
+_HOST = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,252}$")
+_EMAIL = re.compile(r"^[A-Za-z0-9._%+'-]{1,64}@[A-Za-z0-9.-]{1,253}$")
+_MSG_ID = re.compile(r"^[A-Za-z0-9._:<>@=+-]{1,128}$")
+
+
+def _check_host(host, **_):
+    """One concrete host name or IP: no wildcards, ranges, padding or decoration."""
+    if not isinstance(host, str) or not _HOST.match(host):
+        raise ValueError("host must be a single plain host name or IP (no wildcards, spaces or ranges)")
+    if re.fullmatch(r"[0-9.]+", host) or ":" in host:
+        _check_ip(host)
+
+
+def _check_ip(ip, **_):
+    """One canonical address. Ranges, wildcards, odd spellings and special addresses are refused."""
+    if not isinstance(ip, str):
+        raise ValueError("ip must be text")
+    try:
+        addr = ipaddress.ip_address(ip)
+    except ValueError:
+        raise ValueError("ip must be one canonical address, not a range, wildcard or odd spelling") from None
+    if str(addr) != ip or getattr(addr, "ipv4_mapped", None):
+        raise ValueError("ip is not in canonical form")
+    if addr.is_unspecified or addr.is_loopback or addr.is_link_local or addr.is_multicast or addr.is_reserved:
+        raise ValueError("special-purpose addresses are never blocked or isolated")
+
+
+def _check_sender(sender, **_):
+    if not isinstance(sender, str) or not _EMAIL.match(sender) or "*" in sender:
+        raise ValueError("sender must be one full address (no wildcards or whole-domain blocks)")
+
+
+def _check_messages(message_ids, **_):
+    if not isinstance(message_ids, (list, tuple)) or not message_ids or not all(
+            isinstance(m, str) and _MSG_ID.match(m) for m in message_ids):
+        raise ValueError("message_ids must be a non-empty list of plain message ids")
+
+
 def build_tools(env: Environment) -> dict[str, Tool]:
     tools: dict[str, Tool] = {}
 
-    def reg(name, risk, desc, taint_exempt=False, requires_approval=False, target_args=None, validate=None):
+    def reg(name, risk, desc, taint_exempt=False, requires_approval=False, target_args=None, validate=None,
+            max_per_run=None):
         def deco(fn):
-            tools[name] = Tool(name, fn, risk, desc, taint_exempt, requires_approval, target_args, validate)
+            tools[name] = Tool(name, fn, risk, desc, taint_exempt, requires_approval, target_args, validate, max_per_run)
             return fn
         return deco
 
@@ -169,24 +220,26 @@ def build_tools(env: Environment) -> dict[str, Tool]:
         return {"id": item["id"], "applied": False}
 
     # ---- CONTAIN ----------------------------------------------------------------------------
-    @reg("isolate_host", Risk.CONTAIN, "Network-isolate a host (simulated)", target_args=("host",))
+    @reg("isolate_host", Risk.CONTAIN, "Network-isolate a host (simulated)", target_args=("host",), validate=_check_host)
     def isolate_host(host: str, reason: str = ""):
         env.containment.append({"action": "isolate_host", "host": host})
         return {"isolated": host}
 
-    @reg("block_ip", Risk.CONTAIN, "Block an IP at the perimeter (simulated)", target_args=("ip",))
+    @reg("block_ip", Risk.CONTAIN, "Block an IP at the perimeter (simulated)", target_args=("ip",), validate=_check_ip)
     def block_ip(ip: str, reason: str = ""):
         env.containment.append({"action": "block_ip", "ip": ip})
         return {"blocked": ip}
 
-    @reg("purge_email", Risk.CONTAIN, "Delete messages from mailboxes (simulated)", target_args=("message_ids",))
+    @reg("purge_email", Risk.CONTAIN, "Delete messages from mailboxes (simulated)", target_args=("message_ids",), validate=_check_messages)
     def purge_email(message_ids: list, reason: str = ""):
         env.containment.append({"action": "purge_email", "message_ids": list(message_ids)})
         return {"purged": len(message_ids)}
 
-    @reg("block_sender", Risk.CONTAIN, "Block a sender address at the mail gateway (simulated)", target_args=("sender",))
+    @reg("block_sender", Risk.CONTAIN, "Block a sender address at the mail gateway (simulated)", target_args=("sender",), validate=_check_sender)
     def block_sender(sender: str, reason: str = ""):
         env.containment.append({"action": "block_sender", "sender": sender})
         return {"blocked": sender}
 
+    from .recon_tools import add_recon_tools
+    add_recon_tools(env, reg)
     return tools

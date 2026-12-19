@@ -1,17 +1,22 @@
 # Using BlueHarness in a real enterprise: an honest assessment
 
-See also [REVIEW.md](REVIEW.md) for the independent review of v0.3 and the status of each finding.
+See also [REVIEW.md](REVIEW.md) for the independent review of v0.3 and the status of each finding, and
+[GAPS.md](GAPS.md) for the enterprise gap review of v0.4 (what is missing in each section, in priority order).
 
 BlueHarness today is a **safety harness prototype running on a simulated environment**. Everything below
 separates what exists, what is missing, and what would actually make it useful.
 
 ## What is real today
 - A single gateway that every tool call must pass: allowlists, risk tiers, protected assets (with alias,
-  case and Unicode normalisation), approval gate, batch limits, circuit breaker, proposal-flood cap.
+  case and Unicode normalisation), argument validation on every containment tool (single canonical address only; no
+  ranges or wildcards), approval gate, batch limits, per-tool per-run limits, a circuit breaker, proposal-flood cap.
+  **The circuit breaker and run state are in process memory**, so the caps hold within one run, not across separate
+  `approvals approve` invocations.
 - Taint tracking: untrusted content that looks like an injection blocks auto-close and gates write actions.
 - A hash-chained audit log with file locking, crash detection and external **anchors** for truncation.
-- A persistent approval queue: named approver, expiry, one-time use, tamper check against the audit log,
-  explicit acknowledgement for tainted runs.
+- A persistent approval queue: named approver, expiry, explicit acknowledgement for tainted runs. Taint, tool, arguments
+  and proposal time are read from the hash-chained audit entry, not the queue file, and the first approval claim in the
+  audit log wins. The queue file itself is not locked or signed, and one-time use is not atomic across processes.
 - An eval suite that does not rely on detection: decision invariance and a compromised-planner red team,
   each with a negative control that proves the check can fail.
 
@@ -32,6 +37,10 @@ separates what exists, what is missing, and what would actually make it useful.
 | Vulnerability inputs | KEV and EPSS are static sample data; a real feed needs daily refresh and a stale-data alarm. The scanner is trusted for finding-to-host mapping. Weights were set by hand on five fixtures, so tier boundaries are untested against your history. |
 | Cloud inputs | `data_class` and `dependents` come from an inventory field you must keep accurate; blast radius is a count, not an attack-path graph. Resources are assessed one at a time, so a risky combination across resources (a world-open group attached to a database) is not yet detected. |
 | Terraform | `hcl.check` validates a subset of the language, not `terraform validate`. Generated code is a starting point for a reviewer: it does not know your module layout, state, or import needs, and a security-group fix can lock admins out if applied unreviewed. |
+| Approval mode | `--approver auto` is a normal CLI option and `doctor` does not warn about it. It is for the lab. |
+| Assessment scope | The scope file is attested by whoever writes it. Nothing verifies that the named owner approved, or that you own the target. Live mode has been tested only against a local server, never the internet. |
+| Assessment accuracy | Version matching reads banners, which can be spoofed either way, against a four-product sample CVE table. It maps attack surface; it is not a penetration test. |
+| Cloud coverage | About 60 table rules across AWS, GCP and Azure on a normalised inventory you maintain; no live cloud connector. A subset of the CIS areas, not CIS compliance. See [CLOUD_COVERAGE.md](CLOUD_COVERAGE.md). |
 | Taint and targets | A tainted run can still choose the containment target. A human must acknowledge it; constraining parameters by taint is v0.6 work. |
 
 ## Honest ways to make it useful (ordered by value)

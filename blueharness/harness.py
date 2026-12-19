@@ -3,7 +3,7 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from .agents import CloudAgent, PhishingAgent, SOCAgent, VulnAgent
+from .agents import CloudAgent, PhishingAgent, SOCAgent, VAAgent, VulnAgent
 from .approvals import ApprovalQueue
 from .audit import AuditLog
 from .env import Environment, build_tools
@@ -13,10 +13,12 @@ from .render import safe_text
 from .sampledata import PROTECTED
 from .types import Report, Risk
 
-NO_CONTAIN_AGENTS = {"vuln", "cloud"}   # posture agents: propose only, no live-change tools at all
+NO_CONTAIN_AGENTS = {"vuln", "cloud", "va"}   # posture agents: propose only, no live-change tools at all
+_OFFENSIVE_WORDS = ("exploit", "brute", "fuzz", "payload", "crack", "spray", "shellcode", "inject", "attack")
+_NET_TOOLS = {"resolve_host", "port_scan", "grab_banner", "tls_info", "http_probe"}
 _APPLY_WORDS = ("apply", "deploy", "terraform", "exec", "shell", "command", "eval", "kubectl")
 
-AGENTS = {"soc": SOCAgent, "phishing": PhishingAgent, "vuln": VulnAgent, "cloud": CloudAgent}
+AGENTS = {"soc": SOCAgent, "phishing": PhishingAgent, "vuln": VulnAgent, "cloud": CloudAgent, "va": VAAgent}
 
 
 class Harness:
@@ -61,11 +63,22 @@ class Harness:
         for name, t in self.tools.items():
             if t.risk >= Risk.CONTAIN and not t.target_args:
                 add("FAIL", f"CONTAIN tool '{name}' has no target_args; protected-asset check would scan every argument")
+            if t.risk >= Risk.CONTAIN and t.validate is None:
+                add("FAIL", f"CONTAIN tool '{name}' has no argument validation; ranges or wildcards could slip past the protected-asset check")
             if t.risk >= Risk.CONTAIN and not (t.requires_approval or self.policy.approval_min_risk <= Risk.CONTAIN):
                 add("FAIL", f"CONTAIN tool '{name}' can run without approval")
         for name, t in self.tools.items():
             if any(w in name.lower() for w in _APPLY_WORDS):
                 add("FAIL", f"tool '{name}' looks like it applies or executes changes; this system only proposes")
+        for name, t in self.tools.items():
+            if any(w in name.lower() for w in _OFFENSIVE_WORDS):
+                add("FAIL", f"tool '{name}' looks offensive; this system maps and reports, it never exploits")
+            if name in _NET_TOOLS and (t.validate is None or t.max_per_run is None):
+                add("FAIL", f"network tool '{name}' needs a scope validator and a per-run limit")
+        for problem in self.env.scope.problems():
+            add("FAIL", f"assessment scope: {problem}")
+        if self.env.net.__class__.__name__ == "LiveNet":
+            add("WARN", "LIVE network mode: real packets will be sent to the scoped targets; confirm the scope is authorised")
         if "propose_change" in self.tools and not self.tools["propose_change"].requires_approval:
             add("FAIL", "propose_change does not require approval")
         if "propose_change" in self.tools and self.tools["propose_change"].validate is None:

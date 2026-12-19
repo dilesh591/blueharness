@@ -132,7 +132,9 @@ class CloudAgentTests(unittest.TestCase):
     def test_fixtures(self):
         h = harness()
         got = {t: h.run("cloud", t).verdict for t in sd.CLOUD}
-        self.assertEqual(got, {"bkt-customer-exports": "critical", "bkt-static-site": "low", "pol-ci-deploy": "critical",
+        legacy = {k: got[k] for k in ("bkt-customer-exports", "bkt-static-site", "pol-ci-deploy", "sg-bastion", "db-orders",
+                                      "bkt-private-logs", "sg-web")}
+        self.assertEqual(legacy, {"bkt-customer-exports": "critical", "bkt-static-site": "low", "pol-ci-deploy": "critical",
                                "sg-bastion": "critical", "db-orders": "critical", "bkt-private-logs": "compliant",
                                "sg-web": "low"})
 

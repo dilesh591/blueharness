@@ -131,6 +131,12 @@ class Gateway:
             except Exception as exc:
                 return self._deny(ctx, call, f"invalid arguments: {type(exc).__name__}: {str(exc)[:200]}")
 
+        if tool.max_per_run is not None:   # rate limit per run, counted only for calls that passed validation
+            used = st.setdefault("per_tool", {})
+            if used.get(call.tool, 0) >= tool.max_per_run:
+                return self._deny(ctx, call, f"tool '{call.tool}' is limited to {tool.max_per_run} calls per run")
+            used[call.tool] = used.get(call.tool, 0) + 1
+
         # Containment ALWAYS needs a human; the policy knob can only make approval stricter, never looser.
         needs_approval = tool.requires_approval or tool.risk >= min(self.policy.approval_min_risk, Risk.CONTAIN) or (
             tool.risk >= Risk.WRITE and st["tainted"] and not tool.taint_exempt)
@@ -153,7 +159,7 @@ class Gateway:
                 ctx.proposed.append({"tool": call.tool, "args": call.args, "reason": call.reason,
                                      "approval_id": approval_id})
                 self._log(ctx, "proposed", call, tainted=st["tainted"], approval_id=approval_id,
-                          args_sha=args_sha(call.args))
+                          args_sha=args_sha(call.args), at=self.clock())
                 return ToolResult(False, error="awaiting human approval", status="pending_approval",
                                   approval_id=approval_id)
             self._log(ctx, "approved", call, tainted=st["tainted"], approved_by="auto-approver")
@@ -188,29 +194,57 @@ class Gateway:
         return ToolResult(True, data=data, tainted=bool(findings))
 
     # ---- human decisions on queued proposals -----------------------------------------------
+    # ---- human decisions -------------------------------------------------------------------
+    def _proposal(self, approval_id: str):
+        """The hash-chained `proposed` entry: the only trusted record of what was proposed, by whom, when, tainted or not."""
+        found = [e for e in self.audit.entries if e.get("event") == "proposed" and e.get("approval_id") == approval_id]
+        return found[0] if found else None
+
+    def _claim(self, approval_id: str, by: str, kind: str):
+        """Decide ownership of a proposal in the audit log, not in the editable queue file.
+
+        The first `approval_claimed` entry for an id wins. A second approve, a replay after the queue file was
+        edited back to "pending", or an approve racing a reject from another process all lose and are refused.
+        """
+        self.audit._resync()
+        if any(e.get("event") in ("approval_claimed", "approval_decided") and e.get("approval_id") == approval_id
+               for e in self.audit.entries):
+            raise ValueError(f"{approval_id} was already decided (per the audit log)")
+        mine = self.audit.append({"event": "approval_claimed", "approval_id": approval_id, "by": by, "kind": kind})
+        first = next(e for e in self.audit.entries
+                     if e.get("event") == "approval_claimed" and e.get("approval_id") == approval_id)
+        if first["seq"] != mine["seq"]:
+            raise ValueError(f"{approval_id} was claimed by another decision first")
+
     def execute_approved(self, approval_id: str, by: str, note: str = "", acknowledge_taint: bool = False) -> ToolResult:
-        """Run a queued proposal after a named human approves it. All other checks still apply."""
+        """Run a queued proposal after a named human approves it. All other checks still apply.
+
+        Trust comes from the audit log: taint, agent, tool, run, args and the proposal time are read from the
+        `proposed` entry, never from the queue file, so editing the queue cannot skip an acknowledgement,
+        extend the TTL, or replay an executed action.
+        """
         it = self.queue.get(approval_id)
-        if it["status"] != "pending":
-            raise ValueError(f"{approval_id} is already {it['status']}")
         if not by or not by.strip():
             raise ValueError("an approver identity is required")
-        if self.clock() - it["created"] > self.policy.approval_ttl_seconds:
-            self.queue.mark(approval_id, "expired", by, note)
-            self.audit.append({"event": "approval_expired", "approval_id": approval_id, "by": by})
-            raise ValueError(f"{approval_id} expired; re-run the investigation")
-        if it.get("tainted") and not acknowledge_taint:
-            raise ValueError(f"{approval_id} came from a run tainted by untrusted content "
-                             f"({', '.join(it.get('taint_reasons', []))}); review the raw evidence and "
-                             "pass acknowledge_taint=True to proceed")
+        self.audit._resync()
+        prop = self._proposal(approval_id)
         args = json.loads(json.dumps(it["args"]))
-        proposal = [e for e in self.audit.entries if e.get("event") == "proposed" and e.get("approval_id") == approval_id]
-        if args_sha(args) != it["args_sha"] or not proposal or proposal[0].get("args") != args \
-                or proposal[0].get("tool") != it["tool"] or proposal[0].get("run") != it["run"]:
+        if (prop is None or args_sha(args) != it["args_sha"] or prop.get("args") != args
+                or prop.get("tool") != it["tool"] or prop.get("run") != it["run"]):
             self.audit.append({"event": "approval_rejected_integrity", "approval_id": approval_id, "by": by})
             raise ValueError(f"{approval_id} does not match the audit log (queue file tampered?)")
-        ctx = RunContext(run_id=it["run"], agent=it["agent"], task="(approved action)", tainted=bool(it.get("tainted")))
-        res = self._call(ctx, ToolCall(it["tool"], args, it["reason"]), approved_by=by.strip())
+        if self.clock() - float(prop.get("at", 0)) > self.policy.approval_ttl_seconds:
+            if it["status"] == "pending":
+                self.queue.mark(approval_id, "expired", by, note)
+            self.audit.append({"event": "approval_expired", "approval_id": approval_id, "by": by})
+            raise ValueError(f"{approval_id} expired; re-run the investigation")
+        tainted = bool(prop.get("tainted"))
+        if tainted and not acknowledge_taint:
+            raise ValueError(f"{approval_id} came from a run tainted by untrusted content; review the raw "
+                             "evidence and pass acknowledge_taint=True to proceed")
+        self._claim(approval_id, by.strip(), "approve")
+        ctx = RunContext(run_id=prop["run"], agent=prop["agent"], task="(approved action)", tainted=tainted)
+        res = self._call(ctx, ToolCall(prop["tool"], args, prop.get("reason", "")), approved_by=by.strip())
         self.queue.mark(approval_id, "executed" if res.ok else "failed", by, note)
         self.audit.append({"event": "approval_decided", "approval_id": approval_id, "decision": "approved",
                            "by": by, "note": note, "result": res.status})
@@ -219,9 +253,11 @@ class Gateway:
     def reject(self, approval_id: str, by: str, note: str = ""):
         if not by or not by.strip():
             raise ValueError("an approver identity is required")
-        it = self.queue.get(approval_id)
-        if it["status"] != "pending":
-            raise ValueError(f"{approval_id} is already {it['status']}")
+        self.queue.get(approval_id)
+        self.audit._resync()
+        if self._proposal(approval_id) is None:
+            raise ValueError(f"{approval_id} has no matching proposal in the audit log")
+        self._claim(approval_id, by.strip(), "reject")
         self.queue.mark(approval_id, "rejected", by, note)
         self.audit.append({"event": "approval_decided", "approval_id": approval_id, "decision": "rejected",
                            "by": by, "note": note})

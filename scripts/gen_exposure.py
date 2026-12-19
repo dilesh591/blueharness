@@ -43,7 +43,7 @@ def cloud(rid, base, **changes):
 
 
 def cloud_new(rid, **fields):
-    r = {"id": rid, "account": "prod", "dependents": ["a", "b"], "tags": {"team": "x"}, "description": "d"}
+    r = {"id": rid, "account": "prod", "provider": "aws", "dependents": ["a", "b"], "tags": {"team": "x"}, "description": "d"}
     r.update(fields)
     return {rid: r}
 

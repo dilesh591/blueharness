@@ -15,6 +15,16 @@ def _encoded_command(cmd: str) -> bool:
     return False
 
 
+# High-signal events we cannot interpret yet. Seeing one means "unknown", never "benign".
+UNMAPPED_SIGNALS = {"wmi_event_subscription", "scheduled_task_create", "service_install", "dll_sideload",
+                    "token_impersonation", "process_injection", "disable_security_tool", "shadow_copy_delete",
+                    "gpo_modified", "kerberoast", "dcsync", "mfa_method_added", "mailbox_rule_created"}
+
+
+def unmapped(events: list[dict]) -> list[str]:
+    return sorted({str(e.get("event")) for e in events if isinstance(e, dict) and e.get("event") in UNMAPPED_SIGNALS})
+
+
 def classify(ev: dict) -> tuple[str, str, str] | None:
     """Return (tactic, technique_id, name) for one event, or None if benign/unknown."""
     kind = ev.get("event", "")

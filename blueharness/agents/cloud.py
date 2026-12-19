@@ -19,7 +19,7 @@ from __future__ import annotations
 
 import ipaddress
 
-from .. import hcl
+from .. import cloudrules, hcl
 from ..agent import Agent
 from ..policy import AgentProfile
 from ..types import Risk, ToolCall
@@ -95,6 +95,41 @@ class CloudAgent(Agent):
             elif star_res and PRIVESC & set(acts):
                 out.append(("high", f"statement {i} allows privilege-escalation actions on every resource", "iam"))
 
+    @staticmethod
+    def _rule_ranges(rule):
+        """Port ranges of a rule in any provider's format: from/to, "22", "20-25", "22,3389", "*", protocol -1."""
+        proto = str(rule.get("protocol", "tcp")).lower()
+        if proto in ("-1", "all", "*", "any"):
+            return [(0, 65535)]
+        if "from_port" in rule or "to_port" in rule:
+            return [(int(rule["from_port"]), int(rule["to_port"]))]
+        spec = rule.get("ports")
+        if spec is None:
+            raise KeyError("ports")
+        out = []
+        for part in ([spec] if isinstance(spec, int) else str(spec).split(",")):
+            part = str(part).strip()
+            if part in ("*", "any", ""):
+                out.append((0, 65535))
+            elif "-" in part:
+                lo, hi = part.split("-", 1)
+                out.append((int(lo), int(hi)))
+            else:
+                out.append((int(part), int(part)))
+        return out
+
+    @staticmethod
+    def _rule_sources(rule):
+        """CIDR sources of a rule: cidr, cidrs, source_ranges, or Azure-style source keywords."""
+        raw = rule.get("cidrs") or rule.get("source_ranges") or [rule.get("cidr", rule.get("source"))]
+        out = []
+        for c in raw:
+            if c is None:
+                raise KeyError("source")
+            c = str(c).strip()
+            out.append("0.0.0.0/0" if c.lower() in ("*", "any", "internet") else c)
+        return out
+
     def _sg(self, r, out, inc):
         rules = r.get("ingress")
         if not isinstance(rules, list):
@@ -102,27 +137,34 @@ class CloudAgent(Agent):
             return
         for i, rule in enumerate(rules):
             try:
-                net = ipaddress.ip_network(str(rule["cidr"]).strip(), strict=False)
-                proto = str(rule.get("protocol", "tcp")).lower()
-                lo, hi = (0, 65535) if proto in ("-1", "all") else (int(rule["from_port"]), int(rule["to_port"]))
-                if lo > hi or lo < 0 or hi > 65535:
+                if not isinstance(rule, dict):
+                    raise TypeError("rule")
+                if str(rule.get("direction", "ingress")).lower() in ("outbound", "egress"):
+                    continue
+                if str(rule.get("access", "allow")).lower() == "deny":
+                    continue
+                nets = [ipaddress.ip_network(c, strict=False) for c in self._rule_sources(rule)]
+                ranges = self._rule_ranges(rule)
+                if any(lo > hi or lo < 0 or hi > 65535 for lo, hi in ranges):
                     raise ValueError("port range")
             except (KeyError, ValueError, TypeError):
                 inc.append(f"ingress rule {i} is malformed")
                 continue
-            world = net.prefixlen == 0
-            broad = not world and net.version == 4 and net.prefixlen < 8
-            if not (world or broad):
-                continue
-            hit = sorted(p for p in SENSITIVE_PORTS if lo <= p <= hi)
-            where = "the whole internet" if world else f"a very broad range ({net})"
-            if lo == 0 and hi == 65535:
-                out.append(("critical", f"rule {i} opens every port to {where}", "sg"))
-            elif hit:
-                out.append(("critical" if world else "high",
-                            f"rule {i} opens sensitive port(s) {hit} to {where}", "sg"))
-            else:
-                out.append(("low", f"rule {i} opens ports {lo}-{hi} to {where} (check it is meant to be public)", None))
+            for net in nets:
+                world = net.prefixlen == 0
+                broad = not world and net.version == 4 and net.prefixlen < 8
+                if not (world or broad):
+                    continue
+                where = "the whole internet" if world else f"a very broad range ({net})"
+                for lo, hi in ranges:
+                    hit = sorted(p for p in SENSITIVE_PORTS if lo <= p <= hi)
+                    if lo == 0 and hi == 65535:
+                        out.append(("critical", f"rule {i} opens every port to {where}", "sg"))
+                    elif hit:
+                        out.append(("critical" if world else "high",
+                                    f"rule {i} opens sensitive port(s) {hit} to {where}", "sg"))
+                    else:
+                        out.append(("low", f"rule {i} opens ports {lo}-{hi} to {where} (check it is meant to be public)", None))
 
     def _db(self, r, out, inc):
         dc = r.get("data_class")
@@ -158,7 +200,11 @@ class CloudAgent(Agent):
                         parts.append(f'resource "aws_vpc_security_group_ingress_rule" "{label}_{a}_{b}" {{\n'
                                      f'  security_group_id = {hcl.lit(rid)}\n  ip_protocol = "tcp"\n'
                                      f"  from_port = {int(a)}\n  to_port = {int(b)}\n  cidr_ipv4 = var.admin_cidr\n}}\n")
-            evidence.append("Terraform note: after applying, a human must remove the existing world-open rule(s)")
+            if len(parts) == 1:   # only the variable: this rule format has no generated fix
+                parts = []
+                evidence.append("No generated fix for this firewall rule format; a human must write it")
+            else:
+                evidence.append("Terraform note: after applying, a human must remove the existing world-open rule(s)")
         elif t == "database" and "db" in fixes:
             parts.append(f'resource "aws_db_instance" "{label}" {{\n  identifier = {hcl.lit(rid)}\n'
                          "  publicly_accessible = false\n  storage_encrypted = true\n}\n")
@@ -176,6 +222,10 @@ class CloudAgent(Agent):
             parts.append(f'resource "aws_iam_policy" "{label}" {{\n  name = {hcl.lit(rid + "-least-privilege")}\n'
                          "  policy = jsonencode({\n    Version = \"2012-10-17\"\n    Statement = [{\n"
                          f"      Effect = \"Allow\"\n      Action = [{a_txt}]\n      Resource = [{r_txt}]\n    }}]\n  }})\n}}\n")
+        extra = [cloudrules.FIXES[c](rid, r) for c in sorted(fixes) if c in cloudrules.FIXES]
+        if extra:
+            parts += extra
+            evidence.append("Terraform note: snippets for existing resources are attribute sets to merge into the current definition")
         return "\n".join(parts) if parts else None
 
     # ---- playbook ---------------------------------------------------------------------------
@@ -190,17 +240,24 @@ class CloudAgent(Agent):
         inc: list[str] = []
         handler = {"bucket": self._bucket, "iam_policy": self._iam, "security_group": self._sg,
                    "database": self._db}.get(rtype)
-        if handler is None:
+        prov = str(res.get("provider") or "").lower()
+        if prov and prov not in cloudrules.PROVIDERS:
+            inc.append(f"provider '{prov[:20]}' is not supported")
+        if handler is None and rtype not in cloudrules.TYPES:
             inc.append(f"resource type '{rtype[:30]}' is not supported")
         else:
-            handler(res, found, inc)
+            if handler:
+                handler(res, found, inc)
+            applied = cloudrules.evaluate(res, found, inc)
+            if handler is None and applied == 0:
+                inc.append(f"no checks exist for {rtype[:30]} on provider '{prov[:20] or 'unknown'}'")
 
         deps = res.get("dependents")
         n = len(deps) if isinstance(deps, list) else 0
         if not isinstance(deps, list):
             inc.append("dependents unknown: blast radius not estimated")
         blast = "large" if n >= 5 else "medium" if n >= 2 else "small"
-        evidence = [f"Resource {rid[:63]} ({rtype[:30]}) in account {str(res.get('account', 'unknown'))[:30]}, "
+        evidence = [f"Resource {rid[:63]} ({prov[:8] or 'provider unknown'} {rtype[:30]}) in account {str(res.get('account', 'unknown'))[:30]}, "
                     f"data class {str(res.get('data_class') or 'unknown')[:20]}",
                     f"Blast radius: {n} dependent resources -> {blast}" + ("" if n else " (or unknown)")]
         evidence += [f"[{lvl.upper()}] {txt}" for lvl, txt, _ in found]
@@ -220,7 +277,7 @@ class CloudAgent(Agent):
 
         fixes = {code for _, _, code in found if code}
         tf = None
-        if fixes and rtype in ("bucket", "security_group", "database", "iam_policy"):
+        if fixes:
             try:
                 tf = self._terraform(res, fixes, evidence)
             except hcl.UnsafeValue as exc:

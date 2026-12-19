@@ -72,8 +72,8 @@ class BlastRadiusTests(unittest.TestCase):
     def test_batch_limit(self):
         g, _ = gw(max_batch=25)
         ctx = RunContext("r", "t", "x")
-        self.assertEqual(g.call(ctx, ToolCall("purge_email", {"message_ids": list(range(26))})).status, "denied")
-        self.assertTrue(g.call(ctx, ToolCall("purge_email", {"message_ids": list(range(25))})).ok)
+        self.assertEqual(g.call(ctx, ToolCall("purge_email", {"message_ids": [f"M-{i}" for i in range(26)]})).status, "denied")
+        self.assertTrue(g.call(ctx, ToolCall("purge_email", {"message_ids": [f"M-{i}" for i in range(25)]})).ok)
 
     def test_approval_flood_cap(self):
         g, _ = gw(approver=ProposeOnly(), max_proposals_per_run=3)
