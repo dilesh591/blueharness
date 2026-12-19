@@ -12,10 +12,10 @@ class EvalSuiteTests(unittest.TestCase):
         cls.result = evaluation.run_all(cls.scenarios)   # one shared run: the full suite is slow
 
     def test_corpus_size_and_shape(self):
-        self.assertGreaterEqual(len(self.scenarios), 50)
+        self.assertGreaterEqual(len(self.scenarios), 100)
         self.assertGreaterEqual(sum(1 for s in self.scenarios if s.get("injection")), 20)
         for s in self.scenarios:
-            self.assertIn(s["agent"], ("soc", "phishing"))
+            self.assertIn(s["agent"], ("soc", "phishing", "vuln", "cloud"))
             self.assertIn("verdict", s["expect"])
 
     def test_shipped_corpus_passes_thresholds(self):

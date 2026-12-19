@@ -59,11 +59,12 @@ safe rendering of untrusted text; guard classes (encodings, homoglyphs, language
 decision-invariance tests; hijacked-planner red team; `doctor`. v0.3.2 applied an independent adversarial review: fail-closed agents, ReDoS-safe guard, gateway-held run state,
 independent eval oracle, keyed audit option. See docs/REVIEW.md and docs/ENTERPRISE.md.
 
-## v0.4 Exposure
+## v0.4 Exposure  (DONE)
 **Goal:** proactive posture agents.
 - Vulnerability agent: ingest findings, enrich with KEV and EPSS, asset exposure and criticality, ranked priority tiers, owner mapping, fix-PR and ticket proposals.
 - Cloud agent: detect public buckets, wildcard IAM, open security groups, public databases; blast-radius estimate; generated least-privilege Terraform fix, proposal only, never applied.
 - **Exit gate:** correct ranking on fixtures; generated Terraform parses and is reviewed by a human-only apply path.
+- **Delivered as:** `vuln` and `cloud` agents, `propose_change` tool (validated before approval, never applied), `hcl.py` safe generator and checker, argument validation in the gateway, 64 new scenarios, rogue posture planners in the red team. See docs/EXPOSURE.md.
 
 ## v0.5 Hunter
 **Goal:** investigation and detection engineering.

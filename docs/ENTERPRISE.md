@@ -29,6 +29,9 @@ separates what exists, what is missing, and what would actually make it useful.
 | Data protection | No PII redaction or data-residency controls (matters once an LLM provider sees logs). |
 | Mailbox protection | `purge_email` is checked by message id only; protecting an executive's mailbox needs id-to-mailbox resolution in the connector. |
 | Phishing reputation | A fresh attacker domain with clean SPF/DKIM/DMARC and no reputation data can still score benign. It needs domain-age and ownership feeds. |
+| Vulnerability inputs | KEV and EPSS are static sample data; a real feed needs daily refresh and a stale-data alarm. The scanner is trusted for finding-to-host mapping. Weights were set by hand on five fixtures, so tier boundaries are untested against your history. |
+| Cloud inputs | `data_class` and `dependents` come from an inventory field you must keep accurate; blast radius is a count, not an attack-path graph. Resources are assessed one at a time, so a risky combination across resources (a world-open group attached to a database) is not yet detected. |
+| Terraform | `hcl.check` validates a subset of the language, not `terraform validate`. Generated code is a starting point for a reviewer: it does not know your module layout, state, or import needs, and a security-group fix can lock admins out if applied unreviewed. |
 | Taint and targets | A tainted run can still choose the containment target. A human must acknowledge it; constraining parameters by taint is v0.6 work. |
 
 ## Honest ways to make it useful (ordered by value)

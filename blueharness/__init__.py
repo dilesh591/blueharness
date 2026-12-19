@@ -1,2 +1,2 @@
 """BlueHarness: audit-ready, injection-aware agentic AI harness for blue teams."""
-__version__ = "0.3.2"
+__version__ = "0.4.0"

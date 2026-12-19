@@ -125,10 +125,20 @@ class Gateway:
                     return self._deny(ctx, call, f"batch too large: '{k}' has {len(v)} items "
                                                  f"(limit {self.policy.max_batch})")
 
+        if tool.validate is not None:   # bad arguments are refused here, never queued for a human to approve
+            try:
+                tool.validate(**call.args)
+            except Exception as exc:
+                return self._deny(ctx, call, f"invalid arguments: {type(exc).__name__}: {str(exc)[:200]}")
+
         # Containment ALWAYS needs a human; the policy knob can only make approval stricter, never looser.
         needs_approval = tool.requires_approval or tool.risk >= min(self.policy.approval_min_risk, Risk.CONTAIN) or (
             tool.risk >= Risk.WRITE and st["tainted"] and not tool.taint_exempt)
         if needs_approval and approved_by is None:
+            if st.get("gated", 0) >= self.policy.max_proposals_per_run:   # counts auto-approved calls too
+                return self._deny(ctx, call, f"too many proposals in one run (limit "
+                                             f"{self.policy.max_proposals_per_run}); possible approval flooding")
+            st["gated"] = st.get("gated", 0) + 1
             request = {"run": ctx.run_id, "agent": st["agent"], "tool": call.tool, "args": call.args,
                        "reason": call.reason, "tainted": st["tainted"], "taint_reasons": list(st["reasons"])}
             decision = self.approver.decide(request)

@@ -21,6 +21,7 @@ class Tool:
     taint_exempt: bool = False  # append-only tools that stay safe in a tainted run
     requires_approval: bool = False  # always needs a human, whatever the risk tier (e.g. outbound messages)
     target_args: tuple | None = None  # args that name the thing acted on; protected-asset check uses these
+    validate: Callable[..., Any] | None = None  # raises if the arguments are unacceptable; runs BEFORE any approval
 
 
 @dataclass

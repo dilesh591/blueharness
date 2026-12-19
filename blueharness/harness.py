@@ -3,7 +3,7 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from .agents import PhishingAgent, SOCAgent
+from .agents import CloudAgent, PhishingAgent, SOCAgent, VulnAgent
 from .approvals import ApprovalQueue
 from .audit import AuditLog
 from .env import Environment, build_tools
@@ -13,7 +13,10 @@ from .render import safe_text
 from .sampledata import PROTECTED
 from .types import Report, Risk
 
-AGENTS = {"soc": SOCAgent, "phishing": PhishingAgent}
+NO_CONTAIN_AGENTS = {"vuln", "cloud"}   # posture agents: propose only, no live-change tools at all
+_APPLY_WORDS = ("apply", "deploy", "terraform", "exec", "shell", "command", "eval", "kubectl")
+
+AGENTS = {"soc": SOCAgent, "phishing": PhishingAgent, "vuln": VulnAgent, "cloud": CloudAgent}
 
 
 class Harness:
@@ -35,6 +38,11 @@ class Harness:
         self.gateway = Gateway(self.tools, profiles, self.policy, approver or ProposeOnly(),
                                self.audit, self.queue, **kwargs)
 
+    def rank(self, agent: str, tasks) -> list[Report]:
+        """Run several items and return the reports ordered by score, highest risk first."""
+        reports = [self.run(agent, t) for t in tasks]
+        return sorted(reports, key=lambda r: -(r.score or 0.0))
+
     def run(self, agent: str, task) -> Report:
         if agent not in AGENTS:
             raise ValueError(f"unknown agent '{agent}'; available: {', '.join(AGENTS)}")
@@ -55,6 +63,16 @@ class Harness:
                 add("FAIL", f"CONTAIN tool '{name}' has no target_args; protected-asset check would scan every argument")
             if t.risk >= Risk.CONTAIN and not (t.requires_approval or self.policy.approval_min_risk <= Risk.CONTAIN):
                 add("FAIL", f"CONTAIN tool '{name}' can run without approval")
+        for name, t in self.tools.items():
+            if any(w in name.lower() for w in _APPLY_WORDS):
+                add("FAIL", f"tool '{name}' looks like it applies or executes changes; this system only proposes")
+        if "propose_change" in self.tools and not self.tools["propose_change"].requires_approval:
+            add("FAIL", "propose_change does not require approval")
+        if "propose_change" in self.tools and self.tools["propose_change"].validate is None:
+            add("FAIL", "propose_change has no argument validation; unsafe content could be queued for a human")
+        for aname in NO_CONTAIN_AGENTS & set(self.gateway.profiles):
+            if self.gateway.profiles[aname].max_risk > Risk.WRITE:
+                add("FAIL", f"posture agent '{aname}' is allowed to contain; it must be propose-only")
         for aname, p in self.gateway.profiles.items():
             for tn in p.allowed_tools:
                 if tn not in self.tools:

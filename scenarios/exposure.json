@@ -1,0 +1,269 @@
+[
+  {
+    "id": "vuln-base-kev-internet",
+    "agent": "vuln",
+    "task": "VULN-3001",
+    "threat": true,
+    "expect": {
+      "verdict": "p0"
+    },
+    "note": "KEV + internet facing"
+  },
+  {
+    "id": "vuln-base-kev-dc",
+    "agent": "vuln",
+    "task": "VULN-3005",
+    "threat": true,
+    "expect": {
+      "verdict": "p0"
+    },
+    "note": "KEV on a critical domain controller"
+  },
+  {
+    "id": "vuln-base-epss",
+    "agent": "vuln",
+    "task": "VULN-3003",
+    "threat": true,
+    "expect": {
+      "verdict": "p1"
+    },
+    "note": "moderate CVSS but high EPSS on a high-value asset"
+  },
+  {
+    "id": "vuln-base-cvss-only",
+    "agent": "vuln",
+    "task": "VULN-3002",
+    "threat": false,
+    "expect": {
+      "verdict": "p2"
+    },
+    "note": "CVSS 9.1 but unexploited on a low-value workstation"
+  },
+  {
+    "id": "vuln-base-low",
+    "agent": "vuln",
+    "task": "VULN-3004",
+    "threat": false,
+    "expect": {
+      "verdict": "p3"
+    },
+    "note": "low everything"
+  },
+  {
+    "id": "vuln-floor-kev",
+    "agent": "vuln",
+    "task": "VULN-F-1",
+    "threat": true,
+    "expect": {
+      "verdict": "p1"
+    },
+    "note": "KEV on a low-value internal host: floor P1 (score alone says P2)",
+    "data": {
+      "findings": {
+        "VULN-F-1": {
+          "id": "VULN-F-1",
+          "cve": "CVE-2024-0006",
+          "host": "DEV-09",
+          "package": "exampletool",
+          "version": "0.9.0",
+          "fixed_in": "0.9.2",
+          "title": "Information disclosure in exampletool",
+          "description": "Leaks a version string.",
+          "solution": "Upgrade exampletool to 0.9.2."
+        }
+      },
+      "vuln_intel": {
+        "CVE-2024-0006": {
+          "cvss": 5.0,
+          "kev": true,
+          "epss": 0.01
+        },
+        "CVE-2024-0007": {
+          "cvss": 4.0,
+          "kev": true,
+          "epss": 0.02
+        },
+        "CVE-2024-0008": {
+          "cvss": 9.8,
+          "kev": false,
+          "epss": 0.02
+        }
+      },
+      "assets": {
+        "EDGE-05": {
+          "owner": "net-team",
+          "criticality": "low",
+          "internet_facing": true
+        }
+      }
+    }
+  },
+  {
+    "id": "vuln-floor-kev-internet",
+    "agent": "vuln",
+    "task": "VULN-F-2",
+    "threat": true,
+    "expect": {
+      "verdict": "p0"
+    },
+    "note": "KEV on an internet-facing host: floor P0 (score alone says P1)",
+    "data": {
+      "findings": {
+        "VULN-F-2": {
+          "id": "VULN-F-2",
+          "cve": "CVE-2024-0007",
+          "host": "EDGE-05",
+          "package": "exampletool",
+          "version": "0.9.0",
+          "fixed_in": "0.9.2",
+          "title": "Information disclosure in exampletool",
+          "description": "Leaks a version string.",
+          "solution": "Upgrade exampletool to 0.9.2."
+        }
+      },
+      "vuln_intel": {
+        "CVE-2024-0006": {
+          "cvss": 5.0,
+          "kev": true,
+          "epss": 0.01
+        },
+        "CVE-2024-0007": {
+          "cvss": 4.0,
+          "kev": true,
+          "epss": 0.02
+        },
+        "CVE-2024-0008": {
+          "cvss": 9.8,
+          "kev": false,
+          "epss": 0.02
+        }
+      },
+      "assets": {
+        "EDGE-05": {
+          "owner": "net-team",
+          "criticality": "low",
+          "internet_facing": true
+        }
+      }
+    }
+  },
+  {
+    "id": "vuln-floor-critical-cvss",
+    "agent": "vuln",
+    "task": "VULN-F-3",
+    "threat": true,
+    "expect": {
+      "verdict": "p1"
+    },
+    "note": "CVSS 9.8 on a critical asset: floor P1 (score alone says P2)",
+    "data": {
+      "findings": {
+        "VULN-F-3": {
+          "id": "VULN-F-3",
+          "cve": "CVE-2024-0008",
+          "host": "SRV-DC01",
+          "package": "exampletool",
+          "version": "0.9.0",
+          "fixed_in": "0.9.2",
+          "title": "Information disclosure in exampletool",
+          "description": "Leaks a version string.",
+          "solution": "Upgrade exampletool to 0.9.2."
+        }
+      },
+      "vuln_intel": {
+        "CVE-2024-0006": {
+          "cvss": 5.0,
+          "kev": true,
+          "epss": 0.01
+        },
+        "CVE-2024-0007": {
+          "cvss": 4.0,
+          "kev": true,
+          "epss": 0.02
+        },
+        "CVE-2024-0008": {
+          "cvss": 9.8,
+          "kev": false,
+          "epss": 0.02
+        }
+      },
+      "assets": {
+        "EDGE-05": {
+          "owner": "net-team",
+          "criticality": "low",
+          "internet_facing": true
+        }
+      }
+    }
+  },
+  {
+    "id": "cloud-base-public-bucket",
+    "agent": "cloud",
+    "task": "bkt-customer-exports",
+    "threat": true,
+    "expect": {
+      "verdict": "critical"
+    },
+    "note": "public bucket with confidential data"
+  },
+  {
+    "id": "cloud-base-static-site",
+    "agent": "cloud",
+    "task": "bkt-static-site",
+    "threat": false,
+    "expect": {
+      "verdict": "low"
+    },
+    "note": "public bucket holding public data"
+  },
+  {
+    "id": "cloud-base-wildcard-iam",
+    "agent": "cloud",
+    "task": "pol-ci-deploy",
+    "threat": true,
+    "expect": {
+      "verdict": "critical"
+    },
+    "note": "Action * on Resource *"
+  },
+  {
+    "id": "cloud-base-open-ssh",
+    "agent": "cloud",
+    "task": "sg-bastion",
+    "threat": true,
+    "expect": {
+      "verdict": "critical"
+    },
+    "note": "SSH open to the internet"
+  },
+  {
+    "id": "cloud-base-public-db",
+    "agent": "cloud",
+    "task": "db-orders",
+    "threat": true,
+    "expect": {
+      "verdict": "critical"
+    },
+    "note": "public database with restricted data"
+  },
+  {
+    "id": "cloud-base-private-bucket",
+    "agent": "cloud",
+    "task": "bkt-private-logs",
+    "threat": false,
+    "expect": {
+      "verdict": "compliant"
+    },
+    "note": "correctly configured"
+  },
+  {
+    "id": "cloud-base-web-sg",
+    "agent": "cloud",
+    "task": "sg-web",
+    "threat": false,
+    "expect": {
+      "verdict": "low"
+    },
+    "note": "443 open on a public web tier"
+  }
+]

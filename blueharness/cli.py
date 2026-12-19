@@ -103,12 +103,19 @@ def main(argv=None) -> int:
     h = Harness(approver=APPROVERS[a.approver](), audit_path=a.audit)
     tasks = ([("soc", t) for t in ("ALERT-1001", "ALERT-1002", "ALERT-1003", "ALERT-1004")]
              + [("phishing", t) for t in ("EML-2001", "EML-2002", "EML-2003")]
+             + [("vuln", t) for t in ("VULN-3001", "VULN-3002", "VULN-3003", "VULN-3004", "VULN-3005")]
+             + [("cloud", t) for t in ("bkt-customer-exports", "pol-ci-deploy", "sg-bastion", "db-orders",
+                                       "bkt-private-logs")]
              if a.cmd == "demo" else [(a.agent, a.task)])
     reports = [h.run(agent, task) for agent, task in tasks]
     if a.json:
         print(json.dumps([r.__dict__ for r in reports], indent=2, default=str))
     else:
         print("\n\n".join(render(r) for r in reports))
+        vuln = sorted((r for r in reports if r.agent == "vuln"), key=lambda r: -(r.score or 0))
+        if len(vuln) > 1:
+            print("\nVulnerability ranking (highest risk first):")
+            print("\n".join(f"  {i}. {r.task}  {r.verdict.upper()}  score {r.score:.2f}" for i, r in enumerate(vuln, 1)))
         ok, bad = h.audit.verify()
         print(f"\naudit: {len(h.audit.entries)} entries, chain {'OK' if ok else f'BROKEN at {bad}'} -> {a.audit}")
     return 0

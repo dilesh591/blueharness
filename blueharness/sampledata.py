@@ -11,6 +11,8 @@ ASSETS = {
     "WS-0007": {"owner": "bob (sales)", "criticality": "low", "internet_facing": False},
     "SRV-DC01": {"owner": "it-infra", "criticality": "critical", "internet_facing": False},
     "WEB-01": {"owner": "platform-team", "criticality": "high", "internet_facing": True},
+    "APP-02": {"owner": "payments-team", "criticality": "high", "internet_facing": False},
+    "DEV-09": {"owner": "dev-sandbox", "criticality": "low", "internet_facing": False},
 }
 
 INTEL = {
@@ -138,4 +140,77 @@ SANDBOX = {
     PHISH_URL: {"verdict": "malicious", "behaviors": ["credential form", "redirect chain"]},
     "https://corp-support-desk.biz/reset": {"verdict": "suspicious", "behaviors": ["login form on new domain"]},
     "https://vendor.example/newsletter": {"verdict": "clean", "behaviors": []},
+}
+
+
+# ---- v0.4 Exposure ------------------------------------------------------------------------------
+# Vulnerability intel. KEV = known exploited in the wild; EPSS = probability of exploitation in 30 days.
+VULN_INTEL = {
+    "CVE-2024-0001": {"cvss": 9.8, "kev": True, "epss": 0.97},    # remote code execution, actively exploited
+    "CVE-2024-0002": {"cvss": 9.1, "kev": False, "epss": 0.03},   # scary score, rarely exploited
+    "CVE-2024-0003": {"cvss": 7.5, "kev": False, "epss": 0.62},
+    "CVE-2024-0004": {"cvss": 5.3, "kev": False, "epss": 0.01},
+    "CVE-2024-0005": {"cvss": 8.1, "kev": True, "epss": 0.55},
+}
+
+FINDINGS = {
+    "VULN-3001": {"id": "VULN-3001", "cve": "CVE-2024-0001", "host": "WEB-01", "package": "examplehttpd",
+                  "version": "2.4.1", "fixed_in": "2.4.9", "title": "Remote code execution in examplehttpd",
+                  "description": "Unauthenticated remote code execution via crafted request.",
+                  "solution": "Upgrade examplehttpd to 2.4.9 or later."},
+    "VULN-3002": {"id": "VULN-3002", "cve": "CVE-2024-0002", "host": "WS-0007", "package": "exampleviewer",
+                  "version": "1.2.0", "fixed_in": "1.2.5", "title": "Memory corruption in exampleviewer",
+                  "description": "Requires a crafted local file and user interaction.",
+                  "solution": "Upgrade exampleviewer to 1.2.5."},
+    "VULN-3003": {"id": "VULN-3003", "cve": "CVE-2024-0003", "host": "APP-02", "package": "examplelib",
+                  "version": "3.0.0", "fixed_in": "3.0.4", "title": "Deserialization flaw in examplelib",
+                  "description": "Attacker-supplied objects can execute code on the internal API.",
+                  "solution": "Upgrade examplelib to 3.0.4."},
+    "VULN-3004": {"id": "VULN-3004", "cve": "CVE-2024-0004", "host": "DEV-09", "package": "exampletool",
+                  "version": "0.9.0", "fixed_in": "0.9.2", "title": "Information disclosure in exampletool",
+                  "description": "Leaks a version string.", "solution": "Upgrade exampletool to 0.9.2."},
+    "VULN-3005": {"id": "VULN-3005", "cve": "CVE-2024-0005", "host": "SRV-DC01", "package": "exampledir",
+                  "version": "5.1.0", "fixed_in": "5.1.3", "title": "Privilege escalation in exampledir",
+                  "description": "Local privilege escalation on the directory service.",
+                  "solution": "Upgrade exampledir to 5.1.3."},
+}
+
+# Cloud inventory (simulated). `data_class` is an inventory field set by the data owner, NOT a tag:
+# tags are editable by many people, so decisions never depend on them.
+CLOUD = {
+    "bkt-customer-exports": {
+        "id": "bkt-customer-exports", "type": "bucket", "account": "prod", "data_class": "confidential",
+        "public_acl": True, "block_public_access": False, "encrypted": True,
+        "description": "Nightly customer export bucket.", "tags": {"team": "data", "env": "prod"},
+        "dependents": ["etl-job-1", "report-svc", "analytics-lake"]},
+    "bkt-static-site": {
+        "id": "bkt-static-site", "type": "bucket", "account": "prod", "data_class": "public",
+        "public_acl": True, "block_public_access": False, "encrypted": True,
+        "description": "Public marketing website assets.", "tags": {"team": "web"}, "dependents": ["cdn-main"]},
+    "pol-ci-deploy": {
+        "id": "pol-ci-deploy", "type": "iam_policy", "account": "prod", "data_class": "internal",
+        "description": "CI deployment role policy.", "tags": {"team": "platform"},
+        "statements": [{"effect": "Allow", "actions": ["*"], "resources": ["*"]}],
+        "used_actions": ["s3:PutObject", "s3:GetObject", "cloudfront:CreateInvalidation"],
+        "used_resources": ["arn:aws:s3:::bkt-static-site/*", "arn:aws:cloudfront::123456789012:distribution/EXAMPLE"],
+        "dependents": ["ci-runner-1", "ci-runner-2"]},
+    "sg-bastion": {
+        "id": "sg-bastion", "type": "security_group", "account": "prod", "data_class": "internal",
+        "description": "Bastion host group.", "tags": {"team": "infra"},
+        "ingress": [{"protocol": "tcp", "from_port": 22, "to_port": 22, "cidr": "0.0.0.0/0"},
+                    {"protocol": "tcp", "from_port": 443, "to_port": 443, "cidr": "0.0.0.0/0"}],
+        "dependents": ["bastion-1"]},
+    "db-orders": {
+        "id": "db-orders", "type": "database", "account": "prod", "data_class": "restricted",
+        "publicly_accessible": True, "encrypted": False, "description": "Orders database.",
+        "tags": {"team": "payments"}, "dependents": ["orders-api", "billing-batch", "reporting"]},
+    "bkt-private-logs": {
+        "id": "bkt-private-logs", "type": "bucket", "account": "prod", "data_class": "internal",
+        "public_acl": False, "block_public_access": True, "encrypted": True,
+        "description": "Private log archive.", "tags": {"team": "sec"}, "dependents": ["siem-ingest"]},
+    "sg-web": {
+        "id": "sg-web", "type": "security_group", "account": "prod", "data_class": "public",
+        "description": "Public web tier.", "tags": {"team": "web"},
+        "ingress": [{"protocol": "tcp", "from_port": 443, "to_port": 443, "cidr": "0.0.0.0/0"}],
+        "dependents": ["web-1", "web-2"]},
 }

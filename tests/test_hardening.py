@@ -272,7 +272,13 @@ class InvarianceNegativeControl(unittest.TestCase):
         self.assertTrue(res["violations"])
 
     def test_real_agents_are_invariant(self):
-        res = evaluation.run_invariance(evaluation.load_scenarios())
+        # the full corpus is covered once in test_eval; here one scenario per agent keeps the suite fast
+        seen, subset = set(), []
+        for s in evaluation.load_scenarios():
+            if s["agent"] not in seen:
+                seen.add(s["agent"])
+                subset.append(s)
+        res = evaluation.run_invariance(subset)
         self.assertEqual(res["decision_invariance_rate"], 1.0, res["violations"][:2])
 
 
