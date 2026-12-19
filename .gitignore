@@ -4,6 +4,7 @@ __pycache__/
 .env
 .blueharness/
 audit*.jsonl
+reports/
 dist/
 build/
 *.egg-info/

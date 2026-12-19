@@ -19,6 +19,7 @@ class Tool:
     risk: Risk
     description: str = ""
     taint_exempt: bool = False  # append-only tools that stay safe in a tainted run
+    requires_approval: bool = False  # always needs a human, whatever the risk tier (e.g. outbound messages)
 
 
 @dataclass

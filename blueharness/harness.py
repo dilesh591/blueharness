@@ -1,7 +1,7 @@
 """Wires environment, tools, policy, approver, audit log and agents together."""
 from __future__ import annotations
 
-from .agents import SOCAgent
+from .agents import PhishingAgent, SOCAgent
 from .audit import AuditLog
 from .env import Environment, build_tools
 from .gateway import Gateway
@@ -9,7 +9,7 @@ from .policy import Approver, Policy, ProposeOnly
 from .sampledata import PROTECTED
 from .types import Report
 
-AGENTS = {"soc": SOCAgent}
+AGENTS = {"soc": SOCAgent, "phishing": PhishingAgent}
 
 
 class Harness:

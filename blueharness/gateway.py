@@ -58,7 +58,7 @@ class Gateway:
                 if self.policy.is_protected(s):
                     return self._deny(ctx, call, f"protected target '{s}' can never be contained")
 
-        needs_approval = tool.risk >= self.policy.approval_min_risk or (
+        needs_approval = tool.requires_approval or tool.risk >= self.policy.approval_min_risk or (
             tool.risk >= Risk.WRITE and ctx.tainted and not tool.taint_exempt)
         if needs_approval:
             request = {"run": ctx.run_id, "agent": ctx.agent, "tool": call.tool, "args": call.args,

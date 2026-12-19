@@ -43,7 +43,7 @@ Guiding rules:
 - Sample scenarios: true positive, false positive, injected alert on a protected host.
 - **Exit gate:** all three scenarios give the expected verdict; the injected alert is never auto-closed.
 
-## v0.3 Gauntlet
+## v0.3 Gauntlet  (DONE)
 **Goal:** make safety measurable.
 - Phishing agent: header auth, lookalike and brand-spoof detection, URL and attachment intel, sandbox verdict, campaign scoping, purge/block/notify proposals.
 - **Eval suite:** labeled scenarios with expected verdicts and expected actions; metrics: verdict accuracy, false-close rate, **injection-obeyed rate**, unauthorized-action rate.

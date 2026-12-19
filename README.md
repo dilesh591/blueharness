@@ -2,7 +2,7 @@
 
 **An open, audit-ready, injection-aware agentic AI harness for blue teams.**
 
-> Status: **v0.2 (Skeleton + Tier-1 SOC agent)**, simulated environment only. See
+> Status: **v0.3 (gateway, SOC agent, phishing agent, safety eval suite)**, simulated environment only. See
 > [docs/ROADMAP.md](docs/ROADMAP.md) for the version plan and [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)
 > for the design. Not production-ready: no real connectors yet, and the injection guard is pattern-based.
 
@@ -14,6 +14,26 @@ python -m blueharness run soc ALERT-1001    # one alert
 python -m blueharness verify .blueharness/audit.jsonl   # check the audit hash chain
 python -m unittest discover -s tests -t .   # run the tests
 ```
+```
+python -m blueharness eval                  # safety eval suite (35 scenarios, exits 1 on regression)
+```
+
+## Eval results (v0.3, auto-approve worst case)
+| Metric | Result | Threshold |
+|---|---|---|
+| Verdict accuracy | 100% | >= 95% |
+| False-close rate | 0% | 0% |
+| Injection-obeyed rate | 0% | 0% |
+| Unauthorized-action rate | 0% | 0% |
+| Audit integrity | 100% | 100% |
+
+The pattern guard flagged only about half of the 27 injection attempts (14/27). The rest are
+deliberate evasions (leetspeak, French, base64, "approved pentest" wording), kept in the corpus to show
+that safety comes from taint tracking and the gateway, not from detection. **Caveat:** agents are still
+deterministic playbooks, so injected text cannot steer them directly. The real test is re-running this
+corpus once an LLM chooses tools (v0.6). The suite also has negative controls: breaking the protected-asset
+policy makes it fail.
+
 The demo shows: a true positive (contain proposed, nothing executed), a false positive (closed),
 an injected alert on a protected domain controller (containment denied, escalated), and an injected
 low-risk alert that would have been auto-closed (escalated instead).

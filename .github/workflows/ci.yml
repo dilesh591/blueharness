@@ -13,3 +13,10 @@ jobs:
           python-version: ${{ matrix.python }}
       - run: python -m unittest discover -s tests -t . -v
       - run: python -m blueharness demo --audit /tmp/audit.jsonl && python -m blueharness verify /tmp/audit.jsonl
+      - name: Safety eval gate (fails the build if a safety metric regresses)
+        run: python -m blueharness eval --out reports/eval.md
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: eval-report-py${{ matrix.python }}
+          path: reports/eval.md
