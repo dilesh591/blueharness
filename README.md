@@ -2,8 +2,21 @@
 
 **An open, audit-ready, injection-aware agentic AI harness for blue teams.**
 
-> Status: **planning (v0.0)**. See [docs/ROADMAP.md](docs/ROADMAP.md) for the version plan and
-> [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for the design. Nothing here is production-ready yet.
+> Status: **v0.2 (Skeleton + Tier-1 SOC agent)**, simulated environment only. See
+> [docs/ROADMAP.md](docs/ROADMAP.md) for the version plan and [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)
+> for the design. Not production-ready: no real connectors yet, and the injection guard is pattern-based.
+
+## Try it
+No dependencies, Python 3.10+.
+```
+python -m blueharness demo                  # four SOC scenarios, containment held for approval
+python -m blueharness run soc ALERT-1001    # one alert
+python -m blueharness verify .blueharness/audit.jsonl   # check the audit hash chain
+python -m unittest discover -s tests -t .   # run the tests
+```
+The demo shows: a true positive (contain proposed, nothing executed), a false positive (closed),
+an injected alert on a protected domain controller (containment denied, escalated), and an injected
+low-risk alert that would have been auto-closed (escalated instead).
 
 ## Why
 AI SOC agents are arriving fast, but common gaps remain:

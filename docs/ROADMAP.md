@@ -24,7 +24,7 @@ Guiding rules:
 
 ---
 
-## v0.1 Skeleton
+## v0.1 Skeleton  (DONE)
 **Goal:** the security core, with no agents yet.
 - Types: `Tool`, `ToolCall`, `ToolResult`, `RunContext`, `Report`; risk tiers READ/WRITE/CONTAIN.
 - **Gateway:** per-agent allowlist, call budget, risk cap, protected-target deny, approval hook, output scan.
@@ -35,7 +35,7 @@ Guiding rules:
 - Simulated environment and CLI skeleton; unit tests.
 - **Exit gate:** tests prove an unauthorized tool is denied, a protected host is never contained even with auto-approve, and a one-byte log edit fails `verify`.
 
-## v0.2 Tier-1
+## v0.2 Tier-1  (DONE)
 **Goal:** first end-to-end agent.
 - SOC agent: load alert, enrich asset and indicators, search logs, score, verdict (close / escalate / contain), write case notes, open ticket.
 - Evidence-weighted scoring with documented weights; confidence reported.
