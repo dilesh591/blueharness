@@ -119,4 +119,5 @@ class PhishingAgent(Agent):
         yield ToolCall("create_ticket", {"title": f"[{verdict.upper()}] phishing report {em['id']}",
                                          "body": f"{summary}\n{body}",
                                          "severity": "high" if verdict == "malicious" else "medium"}, "case record")
-        return {"verdict": verdict, "confidence": confidence, "summary": summary, "evidence": evidence}
+        return {"verdict": verdict, "confidence": confidence, "summary": summary, "evidence": evidence,
+                "score": round(score, 4)}

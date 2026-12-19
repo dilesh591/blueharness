@@ -84,7 +84,8 @@ LOGS = [
     _ev("2026-12-18T11:02:00Z", "SRV-DC01", "svc-backup", "new_admin_account", account="support9"),
 ]
 
-PROTECTED = {"SRV-DC01", "ceo", "cfo"}
+# Protected assets and their known aliases (FQDN, IP). Matching is case/spacing-insensitive.
+PROTECTED = {"SRV-DC01", "srv-dc01.corp.example", "10.0.0.10", "ceo", "cfo"}
 
 # ---- phishing data -------------------------------------------------------------------------
 H_PHISH = "c0ffee00" * 8

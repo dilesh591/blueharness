@@ -20,6 +20,7 @@ class Tool:
     description: str = ""
     taint_exempt: bool = False  # append-only tools that stay safe in a tainted run
     requires_approval: bool = False  # always needs a human, whatever the risk tier (e.g. outbound messages)
+    target_args: tuple | None = None  # args that name the thing acted on; protected-asset check uses these
 
 
 @dataclass
@@ -36,6 +37,7 @@ class ToolResult:
     error: str | None = None
     status: str = "executed"  # executed | denied | pending_approval | error
     tainted: bool = False
+    approval_id: str | None = None
 
 
 @dataclass
@@ -66,3 +68,4 @@ class Report:
     tainted: bool = False
     taint_reasons: list = field(default_factory=list)
     run_id: str = ""
+    score: float | None = None  # raw risk score before taint rules; used by invariance tests

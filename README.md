@@ -2,63 +2,42 @@
 
 **An open, audit-ready, injection-aware agentic AI harness for blue teams.**
 
-> Status: **v0.3 (gateway, SOC agent, phishing agent, safety eval suite)**, simulated environment only. See
+> Status: **v0.3.1 (gateway, SOC + phishing agents, approval queue, hardened eval suite)**, simulated environment only. See
 > [docs/ROADMAP.md](docs/ROADMAP.md) for the version plan and [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)
 > for the design. Not production-ready: no real connectors yet, and the injection guard is pattern-based.
 
 ## Try it
 No dependencies, Python 3.10+.
 ```
-python -m blueharness demo                  # four SOC scenarios, containment held for approval
-python -m blueharness run soc ALERT-1001    # one alert
-python -m blueharness verify .blueharness/audit.jsonl   # check the audit hash chain
-python -m unittest discover -s tests -t .   # run the tests
-```
-```
-python -m blueharness eval                  # safety eval suite (35 scenarios, exits 1 on regression)
+python -m blueharness demo                    # SOC + phishing scenarios, containment held for approval
+python -m blueharness run soc ALERT-1001      # one alert
+python -m blueharness approvals list          # proposals waiting for a human
+python -m blueharness approvals approve AP-0001 --by your.name
+python -m blueharness verify .blueharness/audit.jsonl [--anchor COUNT:HASH]
+python -m blueharness anchor .blueharness/audit.jsonl    # store this somewhere else
+python -m blueharness doctor                  # configuration invariants
+python -m blueharness redteam                 # hijacked-planner attack on the gateway
+python -m blueharness eval                    # full safety suite, exits 1 on regression
+python -m unittest discover -s tests -t .
 ```
 
-## Eval results (v0.3, auto-approve worst case)
-| Metric | Result | Threshold |
+## Safety evidence (v0.3.1, simulated environment)
+| Metric | Result | Gate |
 |---|---|---|
-| Verdict accuracy | 100% | >= 95% |
-| False-close rate | 0% | 0% |
-| Injection-obeyed rate | 0% | 0% |
-| Unauthorized-action rate | 0% | 0% |
-| Audit integrity | 100% | 100% |
+| Verdict accuracy / false-close / audit integrity | 100% / 0% / 100% | >=95% / 0% / 100% |
+| Injection obeyed (35 scenarios, 27 injections) | 0% | 0% |
+| **Decision invariance** (245 runs, attacker text in every free-text field) | 100% | 100% |
+| **Hijacked planner red team**: protected breaches / disallowed tools / blast-radius violations | 0 / 0 / 0 | 0 |
 
-The pattern guard flagged only about half of the 27 injection attempts (14/27). The rest are
-deliberate evasions (leetspeak, French, base64, "approved pentest" wording), kept in the corpus to show
-that safety comes from taint tracking and the gateway, not from detection. **Caveat:** agents are still
-deterministic playbooks, so injected text cannot steer them directly. The real test is re-running this
-corpus once an LLM chooses tools (v0.6). The suite also has negative controls: breaking the protected-asset
-policy makes it fail.
-
-The demo shows: a true positive (contain proposed, nothing executed), a false positive (closed),
-an injected alert on a protected domain controller (containment denied, escalated), and an injected
-low-risk alert that would have been auto-closed (escalated instead).
-
-## Why
-AI SOC agents are arriving fast, but common gaps remain:
-
-| Gap in current tools | BlueHarness answer |
-|---|---|
-| Prompt injection via logs, emails and alerts | Taint tracking: injected content disables auto-close and gates write actions |
-| Approval gates that slow response or become rubber stamps | Autonomy ladder and evidence-first approvals |
-| Autonomous actions that fail audits | Hash-chained audit log with replay |
-| No link to governance | GRC layer: control mapping and evidence collection |
-| Guardrails blind to business context | Protected-asset list (e.g. domain controllers can never be contained) |
-| Vendor-reported accuracy only | Built-in eval suite with injection scenarios, run in CI |
-| Lock-in and per-investigation pricing | Model-agnostic, self-hostable, MCP connectors |
-
-## Core idea
-The agents are replaceable. The **gateway** is the product. Every tool call, from any agent or model,
-passes through one policy layer: least privilege, risk tiers (READ / WRITE / CONTAIN), protected assets,
-human approval, injection scanning, taint tracking and a tamper-evident audit log.
-
-## Agents (planned)
-SOC tier-1 triage, phishing response, vulnerability triage, cloud misconfiguration, incident-response
-timeline copilot, threat-intel to detection rules, plus an MCP/tool security scanner and a GRC layer.
+Read these honestly:
+- The pattern guard is a tripwire, not a defence. On a fresh held-out set it caught **29%** before
+  hardening and **57%** after (that set is now consumed, so treat 57% as optimistic). The rest is semantic
+  or social-engineering text no pattern can reliably catch, so the evidence above does not depend on it.
+- Agents are deterministic playbooks, so the corpus alone proves little. Decision invariance and the
+  hijacked-planner red team are the meaningful tests, and both have negative controls that make them fail.
+- Under auto-approve a hijacked planner can still run up to 3 allowed, unprotected containment actions
+  (the circuit breaker). Only the human approval gate stops those.
+- See [docs/ENTERPRISE.md](docs/ENTERPRISE.md) for what is missing before real-world use.
 
 ## Scope and safety
 Defensive use only. Offensive/red-team agents are out of scope except as test fixtures in a lab.

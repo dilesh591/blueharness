@@ -82,4 +82,5 @@ class SOCAgent(Agent):
         body = "\n".join(f"- {e}" for e in evidence)
         yield ToolCall("create_ticket", {"title": f"[{verdict.upper()}] {alert['title']}",
                                          "body": f"{summary}\n{body}", "severity": alert["severity"]}, "case record")
-        return {"verdict": verdict, "confidence": confidence, "summary": summary, "evidence": evidence}
+        return {"verdict": verdict, "confidence": confidence, "summary": summary, "evidence": evidence,
+                "score": round(score, 4)}

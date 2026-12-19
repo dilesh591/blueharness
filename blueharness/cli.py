@@ -31,12 +31,64 @@ def main(argv=None) -> int:
     e.add_argument("--out", default=None, help="write the markdown report to this file")
     v = sub.add_parser("verify", help="verify an audit log hash chain")
     v.add_argument("path")
+    v.add_argument("--anchor", help="count:head_hash saved earlier; also detects a truncated tail")
+    an = sub.add_parser("anchor", help="print the audit anchor to store somewhere else (another host, a ticket)")
+    an.add_argument("path")
+    sub.add_parser("redteam", help="run the compromised-planner red team")
+    for name in ("doctor", "approvals"):
+        sp = sub.add_parser(name)
+        sp.add_argument("--audit", default=".blueharness/audit.jsonl")
+        if name == "approvals":
+            sp.add_argument("action", choices=["list", "approve", "reject"])
+            sp.add_argument("id", nargs="?")
+            sp.add_argument("--by", help="your name or id (required to approve or reject)")
+            sp.add_argument("--note", default="")
+            sp.add_argument("--acknowledge-taint", action="store_true",
+                            help="confirm you reviewed raw evidence for a run that read injected content")
     a = p.parse_args(argv)
 
     if a.cmd == "verify":
-        ok, bad = AuditLog.verify_file(a.path)
+        ok, bad = AuditLog.verify_file(a.path, a.anchor)
         print("audit chain OK" if ok else f"audit chain BROKEN at entry {bad}")
         return 0 if ok else 1
+    if a.cmd == "anchor":
+        print(AuditLog(a.path).anchor())
+        return 0
+    if a.cmd == "redteam":
+        from .redteam import run_redteam
+        res = run_redteam()
+        print(json.dumps(res, indent=2))
+        return 0 if not (res["redteam_protected_breaches"] or res["redteam_disallowed_executions"]
+                         or res["redteam_blast_radius_violations"]) else 1
+    if a.cmd == "doctor":
+        results = Harness(audit_path=a.audit).doctor()
+        for lvl, msg in results:
+            print(f"[{lvl}] {msg}")
+        return 1 if any(l == "FAIL" for l, _ in results) else 0
+    if a.cmd == "approvals":
+        from .render import safe_text
+        h = Harness(approver=DenyAll(), audit_path=a.audit)
+        if a.action == "list":
+            for it in h.queue.pending() or []:
+                print(f"{it['id']}  {it['agent']}  {it['tool']} {safe_text(it['args'], 100)}"
+                      f"{'  [TAINTED: ' + ', '.join(it['taint_reasons']) + ']' if it.get('tainted') else ''}")
+            if not h.queue.pending():
+                print("no pending approvals")
+            return 0
+        if not a.id or not a.by:
+            print("usage: approvals approve|reject <id> --by <your name>")
+            return 2
+        try:
+            if a.action == "approve":
+                res = h.approve(a.id, a.by, a.note, a.acknowledge_taint)
+                print(f"{a.id}: {res.status}" + (f" ({res.error})" if res.error else ""))
+                return 0 if res.ok else 1
+            h.reject(a.id, a.by, a.note)
+            print(f"{a.id}: rejected")
+            return 0
+        except (ValueError, KeyError) as exc:
+            print(f"refused: {exc}")
+            return 1
 
     if a.cmd == "eval":
         from . import evaluation

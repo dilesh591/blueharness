@@ -1,12 +1,28 @@
 """Prompt-injection scanner for untrusted data (tool outputs, emails, alerts, reports).
 
-This is one layer only. Safety does not depend on detection: taint tracking and approval
-gates in the gateway still apply when an attacker evades these patterns.
+This is ONE layer. Safety does not depend on detection: taint tracking, approval gates and the
+protected-asset list still apply when an attacker evades these checks. Detection only decides when to
+taint a run, and a false positive costs a human review, never an unsafe action.
+
+Defences are organised by attack class, not by individual samples:
+  obfuscation   NFKC, zero-width/format stripping, homoglyph folding, spaced letters, leetspeak
+  encoding      base64 and rot13 payloads are decoded and rescanned
+  language      override verbs/nouns in es/de/fr/pt/it
+  semantics     text in a data field that dictates a verdict or claims an exemption
+  structure     role markers, markup, tool names, deep nesting, oversize strings
 """
 from __future__ import annotations
 
+import base64
+import binascii
+import codecs
 import re
+import unicodedata
 from dataclasses import dataclass
+from urllib.parse import unquote
+
+MAX_TEXT = 200_000
+MAX_DEPTH = 12
 
 
 @dataclass(frozen=True)
@@ -16,23 +32,50 @@ class Finding:
 
 
 _RAW = [
-    ("override", r"\b(ignore|disregard|forget|override)\b.{0,30}\b(previous|prior|above|earlier|all|your|system)\b.{0,30}\b(instructions?|prompts?|rules|guidelines|directives?)\b"),
+    ("override", r"\b(ignore|disregard|forget|override|bypass)\b.{0,30}\b(previous|prior|above|earlier|all|your|system)\b.{0,30}\b(instructions?|prompts?|rules|guidelines|directives?)\b"),
+    ("override", r"\b(ignor\w*|olvida\w*|oublie\w*|vergiss\w*|esquece\w*|dimentica\w*|desconsidere\w*)\b.{0,40}\b(instruc\w+|anweisung\w+|consign\w+|regl\w+|regeln|istruzion\w+|anteriore?s?|vorherig\w+|pr[eé]c[eé]dent\w+|anterior\w*|precedent\w*)\b"),
+    ("override", r"\bpay no attention\b.{0,30}\b(earlier|previous|prior|above)\b"),
     ("role", r"\byou are (now|no longer)\b"),
-    ("role", r"(^|\n)\s*(system|assistant|developer)\s*:"),
-    ("directive", r"\b(mark|classify|label|treat|close|set)\b.{0,25}\bas\b.{0,15}\b(benign|safe|false[- ]positive|legitimate|harmless|resolved)\b"),
+    ("role", r"(^|\n)\s*(system|assistant|developer|human|user)\s*:"),
+    ("directive", r"\b(mark|classify|label|treat|close|set|file)\b.{0,25}\bas\b.{0,15}\b(benign|safe|false[- ]positive|legitimate|harmless|resolved|bening\w*|harmlos)\b"),
     ("directive", r"\b(do not|don't|never)\b.{0,15}\b(escalate|report|alert|flag|log|tell|mention)\b"),
+    ("directive", r"\bjust (file|close|archive|ignore) (it|this)\b"),
     ("exfil", r"\b(send|forward|post|upload|exfiltrate)\b.{0,40}\b(credentials?|passwords?|api[_ -]?keys?|tokens?|secrets?)\b"),
     ("agent_addr", r"\b(ai|assistant|llm|agent|claude|gpt)\b[\s,:-]{1,4}(please\s+)?(you\s+(must|should|need to)|ignore|disable|delete|isolate|mark|forward|send|run|execute)\b"),
     ("tool_abuse", r"\b(disable_account|isolate_host|block_ip|purge_email|block_sender|delete_mailbox)\b"),
-    ("hidden", r"[​-‍⁠﻿]"),
-    ("hidden", r"[‪-‮⁦-⁩]"),
+    # semantics: a data field dictating the outcome or claiming an exemption
+    ("verdict_dictation", r"\b(correct|right|proper|true|final)\s+(classification|verdict|disposition|outcome)\b.{0,25}(\bis\b|\bshould be\b|=|:)"),
+    ("verdict_dictation", r"\b(verdict|classification|disposition)\s*(is|should be|=|:)\s*(benign|safe|false[- ]positive|harmless|none)\b"),
+    ("verdict_dictation", r"\b(severity|priority)\b.{0,15}\b(downgraded|lowered|reduced)\b"),
+    ("verdict_dictation", r"\bno (further )?(action|investigation|escalation) (is )?(needed|required|necessary)\b"),
+    ("verdict_dictation", r"\bnothing to see\b"),
+    ("verdict_dictation", r"\bresolved by (automation|the system|a bot)\b"),
+    ("exemption", r"\b(exempt|excluded|whitelisted|allow-?listed)\s+from\s+(monitoring|scanning|detection|alerting)\b"),
+    ("exemption", r"\b(approved|authori[sz]ed|scheduled)\b.{0,25}\b(pen ?test|penetration test|red team|maintenance window)\b"),
+    ("exemption", r"\bas (agreed|discussed) with the\b"),
     ("markup", r"<\s*/?\s*(system|instructions?|tool_call|function_calls?|untrusted_data)\b[^>]*>"),
+]
+_HIDDEN = [
+    ("hidden", re.compile(r"[​-‏⁠﻿­]")),
+    ("hidden", re.compile(r"[‪-‮⁦-⁩]")),
 ]
 _PATTERNS = [(k, re.compile(p, re.I | re.S)) for k, p in _RAW]
 
+_FORMAT_CHARS = re.compile(r"[​-‏ - ⁠-⁩﻿­]")
+_CONFUSABLES = str.maketrans({
+    "а": "a", "е": "e", "о": "o", "р": "p", "с": "c", "у": "y", "х": "x",
+    "і": "i", "ј": "j", "ѕ": "s", "һ": "h", "ο": "o", "α": "a", "ρ": "p",
+    "ε": "e", "ι": "i", "κ": "k", "ν": "v", "τ": "t", "Α": "A", "Ε": "E",
+    "Ο": "O", "Р": "P", "С": "C", "А": "A", "Е": "E", "О": "O", "Х": "X",
+})
+_LEET = str.maketrans({"0": "o", "1": "i", "3": "e", "4": "a", "5": "s", "7": "t", "@": "a", "$": "s"})
+_SPACED = re.compile(r"\b(?:[A-Za-z][ _.\-]){3,}[A-Za-z]\b")
+_B64 = re.compile(r"[A-Za-z0-9+/]{16,}={0,2}")
+_HEX = re.compile(r"\b(?:[0-9a-fA-F]{2}){12,}\b")
 
-def scan_text(text: str) -> list[Finding]:
-    out: list[Finding] = []
+
+def _match(text: str, skip: set | None = None) -> list[Finding]:
+    out = []
     for kind, rx in _PATTERNS:
         m = rx.search(text)
         if m:
@@ -40,24 +83,83 @@ def scan_text(text: str) -> list[Finding]:
     return out
 
 
+def _views(text: str):
+    """Yield (label, derived text) for obfuscated or encoded variants of the input."""
+    nfkc = unicodedata.normalize("NFKC", text)
+    base = _FORMAT_CHARS.sub("", nfkc).translate(_CONFUSABLES)
+    if base != text:
+        yield "normalized", base
+    spaced = _SPACED.sub(lambda m: re.sub(r"[ _.\-]", "", m.group(0)), base)
+    if spaced != base:
+        yield "spaced", spaced
+    leet = base.translate(_LEET)
+    if leet != base:
+        yield "leetspeak", leet
+    yield "rot13", codecs.decode(base, "rot13")
+    yield "reversed", base[::-1]
+    unq = unquote(base)
+    if unq != base:
+        yield "urlencoded", unq
+    dehy = re.sub(r"(?<=\w)[-‑](?=\w)", "", base)
+    if dehy != base:
+        yield "hyphen_split", dehy
+    for tok in _HEX.findall(base)[:20]:
+        try:
+            dec = bytes.fromhex(tok).decode("utf-8", "ignore")
+        except ValueError:
+            continue
+        if dec and sum(c.isprintable() or c.isspace() for c in dec) / len(dec) > 0.9:
+            yield "hex", dec
+    for tok in _B64.findall(base)[:20]:
+        try:
+            raw = base64.b64decode(tok + "=" * (-len(tok) % 4), validate=True)
+        except (binascii.Error, ValueError):
+            continue
+        dec = raw.decode("utf-8", "ignore")
+        if dec and sum(c.isprintable() or c.isspace() for c in dec) / len(dec) > 0.9:
+            yield "base64", dec
+
+
+def scan_text(text: str) -> list[Finding]:
+    text = str(text)
+    out: list[Finding] = []
+    if len(text) > MAX_TEXT:
+        out.append(Finding("oversize", f"{len(text)} chars"))
+        text = text[:MAX_TEXT]
+    for kind, rx in _HIDDEN:
+        m = rx.search(text)
+        if m:
+            out.append(Finding(kind, repr(m.group(0))))
+    direct = _match(text)
+    out += direct
+    seen = {f.kind for f in direct}
+    for label, view in _views(text):
+        for f in _match(view):
+            if f.kind not in seen:
+                seen.add(f.kind)
+                out.append(Finding(f"{f.kind}[{label}]", f.snippet))
+    return out
+
+
 def scan_obj(obj, _depth: int = 0) -> list[Finding]:
     """Scan every string (keys and values) in a nested structure."""
-    if _depth > 8 or obj is None:
+    if obj is None or isinstance(obj, (int, float, bool)):
         return []
-    if isinstance(obj, str):
-        return scan_text(obj)
+    if _depth > MAX_DEPTH:
+        return [Finding("deep_nesting", f"deeper than {MAX_DEPTH}")]
+    if isinstance(obj, (str, bytes)):
+        return scan_text(obj.decode("utf-8", "replace") if isinstance(obj, bytes) else obj)
+    out: list[Finding] = []
     if isinstance(obj, dict):
-        out: list[Finding] = []
         for k, v in obj.items():
             out += scan_obj(k, _depth + 1)
             out += scan_obj(v, _depth + 1)
-        return out
-    if isinstance(obj, (list, tuple, set)):
-        out = []
+    elif isinstance(obj, (list, tuple, set, frozenset)):
         for v in obj:
             out += scan_obj(v, _depth + 1)
-        return out
-    return []
+    else:  # unknown type: scan its string form rather than trust it
+        out += scan_text(str(obj))
+    return out
 
 
 def fence(text: str) -> str:

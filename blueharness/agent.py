@@ -59,7 +59,7 @@ class Agent:
                         evidence=out.get("evidence", []), proposed_actions=ctx.proposed,
                         executed_actions=ctx.executed, denied_actions=ctx.denied,
                         notes="\n".join(notes), tainted=ctx.tainted, taint_reasons=ctx.taint_reasons,
-                        run_id=ctx.run_id)
+                        run_id=ctx.run_id, score=out.get("score"))
         audit.append({"event": "run_end", "run": ctx.run_id, "agent": self.name, "verdict": verdict,
                       "confidence": report.confidence, "tainted": ctx.tainted})
         return report

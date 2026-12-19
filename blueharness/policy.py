@@ -1,6 +1,8 @@
-"""Agent profiles, protected assets and approvers."""
+"""Agent profiles, protected assets, blast-radius limits and approvers."""
 from __future__ import annotations
 
+import re
+import unicodedata
 from dataclasses import dataclass, field
 
 from .types import Risk
@@ -14,16 +16,33 @@ class AgentProfile:
     max_calls: int = 40
 
 
+_INVISIBLE = re.compile(r"[​-‏‪-‮⁠-⁩﻿­]")
+
+
+def _norm(value: str) -> str:
+    return _INVISIBLE.sub("", unicodedata.normalize("NFKC", str(value))).strip().lower().rstrip(".")
+
+
 @dataclass
 class Policy:
-    protected_targets: set = field(default_factory=set)  # never containable, even if approved
+    protected_targets: set = field(default_factory=set)  # never containable, even if approved (aliases allowed)
     approval_min_risk: Risk = Risk.CONTAIN
+    max_contain_per_run: int = 3        # blast-radius circuit breaker, per agent run
+    max_contain_per_hour: int = 10      # ... and across all runs in the gateway
+    max_batch: int = 25                 # max items in any list argument of a containment/outbound tool
+    max_proposals_per_run: int = 6      # stops a hijacked planner flooding the approval queue (reviewer fatigue)
+    approval_ttl_seconds: int = 24 * 3600
 
     def __post_init__(self):
-        self.protected_targets = {str(t).lower() for t in self.protected_targets}
+        self.protected_targets = {_norm(t) for t in self.protected_targets if str(t).strip()}
+        self._rx = [re.compile(r"(?<![\w-])" + re.escape(p) + r"(?![\w-])") for p in self.protected_targets]
 
     def is_protected(self, value) -> bool:
-        return isinstance(value, str) and value.lower() in self.protected_targets
+        """True if a target string is, or names, a protected asset (case, spacing, FQDN, annotations)."""
+        if not isinstance(value, str):
+            return False
+        v = _norm(value)
+        return v in self.protected_targets or any(rx.search(v) for rx in self._rx)
 
 
 class Approver:
@@ -34,7 +53,7 @@ class Approver:
 
 
 class ProposeOnly(Approver):
-    """Default: record the action as a proposal and wait for a human."""
+    """Default: record the action in the approval queue and wait for a human."""
 
     def decide(self, request: dict) -> str:
         return "defer"
@@ -46,7 +65,7 @@ class DenyAll(Approver):
 
 
 class AutoApprove(Approver):
-    """Lab and tests only. Protected targets are still denied by the gateway."""
+    """Lab and tests only. Protected targets and the circuit breaker still apply."""
 
     def decide(self, request: dict) -> str:
         return "approve"
@@ -54,7 +73,8 @@ class AutoApprove(Approver):
 
 class PromptApprover(Approver):
     def decide(self, request: dict) -> str:
-        print(f"\nAPPROVAL NEEDED: {request['agent']} wants {request['tool']}({request['args']})")
+        from .render import safe_text
+        print(f"\nAPPROVAL NEEDED: {request['agent']} wants {request['tool']}({safe_text(request['args'])})")
         if request.get("tainted"):
             print(f"  WARNING: run is tainted by untrusted content: {request.get('taint_reasons')}")
         return "approve" if input("  approve? [y/N] ").strip().lower() == "y" else "deny"

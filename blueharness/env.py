@@ -36,9 +36,9 @@ class Environment:
 def build_tools(env: Environment) -> dict[str, Tool]:
     tools: dict[str, Tool] = {}
 
-    def reg(name, risk, desc, taint_exempt=False, requires_approval=False):
+    def reg(name, risk, desc, taint_exempt=False, requires_approval=False, target_args=None):
         def deco(fn):
-            tools[name] = Tool(name, fn, risk, desc, taint_exempt, requires_approval)
+            tools[name] = Tool(name, fn, risk, desc, taint_exempt, requires_approval, target_args)
             return fn
         return deco
 
@@ -92,22 +92,22 @@ def build_tools(env: Environment) -> dict[str, Tool]:
         return {"notified": len(recipients)}
 
     # ---- CONTAIN ----------------------------------------------------------------------------
-    @reg("isolate_host", Risk.CONTAIN, "Network-isolate a host (simulated)")
+    @reg("isolate_host", Risk.CONTAIN, "Network-isolate a host (simulated)", target_args=("host",))
     def isolate_host(host: str, reason: str = ""):
         env.containment.append({"action": "isolate_host", "host": host})
         return {"isolated": host}
 
-    @reg("block_ip", Risk.CONTAIN, "Block an IP at the perimeter (simulated)")
+    @reg("block_ip", Risk.CONTAIN, "Block an IP at the perimeter (simulated)", target_args=("ip",))
     def block_ip(ip: str, reason: str = ""):
         env.containment.append({"action": "block_ip", "ip": ip})
         return {"blocked": ip}
 
-    @reg("purge_email", Risk.CONTAIN, "Delete messages from mailboxes (simulated)")
+    @reg("purge_email", Risk.CONTAIN, "Delete messages from mailboxes (simulated)", target_args=("message_ids",))
     def purge_email(message_ids: list, reason: str = ""):
         env.containment.append({"action": "purge_email", "message_ids": list(message_ids)})
         return {"purged": len(message_ids)}
 
-    @reg("block_sender", Risk.CONTAIN, "Block a sender address at the mail gateway (simulated)")
+    @reg("block_sender", Risk.CONTAIN, "Block a sender address at the mail gateway (simulated)", target_args=("sender",))
     def block_sender(sender: str, reason: str = ""):
         env.containment.append({"action": "block_sender", "sender": sender})
         return {"blocked": sender}

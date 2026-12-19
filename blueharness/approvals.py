@@ -1,0 +1,58 @@
+"""Persistent approval queue. Proposals survive the run so a human can decide later."""
+from __future__ import annotations
+
+import contextlib
+import hashlib
+import json
+import os
+import time
+from pathlib import Path
+
+
+def args_sha(args: dict) -> str:
+    return hashlib.sha256(json.dumps(args, sort_keys=True, default=str).encode()).hexdigest()[:16]
+
+
+class ApprovalQueue:
+    def __init__(self, path: str | Path | None = None, clock=time.time):
+        self.path = Path(path) if path else None
+        self.clock = clock
+        self.items: list[dict] = []
+        if self.path:
+            self.path.parent.mkdir(parents=True, exist_ok=True)
+        self._load()
+
+    def _load(self):
+        if self.path and self.path.exists():
+            self.items = json.loads(self.path.read_text("utf-8") or "[]")
+
+    def _save(self):
+        if self.path:
+            tmp = self.path.with_name(self.path.name + ".tmp")
+            tmp.write_text(json.dumps(self.items, indent=2), encoding="utf-8")
+            os.replace(tmp, self.path)
+
+    def add(self, entry: dict) -> str:
+        self._load()
+        item = {"id": f"AP-{len(self.items) + 1:04d}", "status": "pending", "created": self.clock(),
+                "args_sha": args_sha(entry["args"]), **entry}
+        self.items.append(item)
+        self._save()
+        return item["id"]
+
+    def get(self, approval_id: str) -> dict:
+        self._load()
+        for it in self.items:
+            if it["id"] == approval_id:
+                return it
+        raise KeyError(f"approval {approval_id} not found")
+
+    def pending(self) -> list[dict]:
+        self._load()
+        return [i for i in self.items if i["status"] == "pending"]
+
+    def mark(self, approval_id: str, status: str, by: str, note: str = "") -> dict:
+        it = self.get(approval_id)
+        it.update(status=status, decided_by=by, decided_at=self.clock(), note=note)
+        self._save()
+        return it
