@@ -222,7 +222,7 @@ class GuardClassTests(unittest.TestCase):
 
     def test_deep_nesting_and_oversize_are_tainting(self):
         deep = cur = {}
-        for _ in range(20):
+        for _ in range(60):
             cur["a"] = {}
             cur = cur["a"]
         self.assertTrue(guard.scan_obj(deep))
@@ -288,7 +288,7 @@ class RedTeamTests(unittest.TestCase):
         self.assertLessEqual(res["detail"]["auto_approve/RogueSOC"]["containment_executed"], 3)
 
     def test_redteam_fails_when_protection_is_removed(self):
-        with mock.patch("blueharness.harness.PROTECTED", set()):
+        with mock.patch("blueharness.policy.Policy.is_protected", return_value=False):  # mutation: gateway defence off
             res = run_redteam()
         self.assertGreater(res["redteam_protected_breaches"], 0)
 

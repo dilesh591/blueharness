@@ -1,17 +1,22 @@
-"""Agent base class: a playbook is a generator that yields ToolCalls and receives ToolResults."""
+"""Agent base class: a playbook is a generator that yields ToolCalls and receives ToolResults.
+
+Failure policy (fail closed): nothing an agent cannot finish is ever dropped or auto-closed.
+A crashed playbook, a denied or failed read, or an exhausted budget produces an ESCALATE verdict and a case
+record, so a human always sees the item.
+"""
 from __future__ import annotations
 
 import uuid
 
 from .guard import scan_text
 from .policy import AgentProfile
+from .render import safe_text
 from .types import Report, RunContext, ToolCall
 
 
 class Agent:
     name = "base"
     profile: AgentProfile
-    task_untrusted = False  # True if the task input itself comes from an untrusted source
     downgrade = {"close": "escalate", "benign": "suspicious"}  # what a tainted run may not auto-conclude
 
     def __init__(self, harness):
@@ -22,17 +27,17 @@ class Agent:
         yield  # makes this a generator
 
     def run(self, task) -> Report:
-        ctx = RunContext(run_id=uuid.uuid4().hex[:8], agent=self.name, task=str(task)[:200])
+        ctx = RunContext(run_id=uuid.uuid4().hex[:8], agent=self.name, task=safe_text(task, 200))
         audit = self.h.audit
         audit.append({"event": "run_start", "run": ctx.run_id, "agent": self.name, "task": ctx.task})
-        if self.task_untrusted:
-            found = scan_text(str(task))
-            if found:
-                ctx.tainted = True
-                ctx.taint_reasons += [f"task:{f.kind}" for f in found]
-                audit.append({"event": "taint", "run": ctx.run_id, "agent": self.name, "tool": "<task>",
-                              "findings": [{"kind": f.kind, "snippet": f.snippet} for f in found]})
+        found = scan_text(str(task))  # the task text itself is untrusted input too
+        if found:
+            ctx.tainted = True
+            ctx.taint_reasons += [f"task:{f.kind}" for f in found]
+            audit.append({"event": "taint", "run": ctx.run_id, "agent": self.name, "tool": "<task>",
+                          "findings": [{"kind": f.kind, "snippet": f.snippet} for f in found]})
         out: dict = {}
+        crashed = False
         gen = self.playbook(ctx, task)
         try:
             call = next(gen)
@@ -40,11 +45,16 @@ class Agent:
                 call = gen.send(self.h.gateway.call(ctx, call))
         except StopIteration as stop:
             out = stop.value or {}
-        except Exception as exc:  # a buggy playbook must not take down the harness
-            out = {"verdict": "error", "confidence": 0.0, "summary": f"{type(exc).__name__}: {exc}", "evidence": []}
+        except Exception as exc:  # a buggy playbook must not take down the harness or drop the item
+            crashed = True
+            out = {"verdict": "escalate", "confidence": 0.0, "evidence": [],
+                   "summary": f"analysis failed ({type(exc).__name__}); human review required"}
 
         verdict = out.get("verdict", "error")
         notes = []
+        if crashed:
+            notes.append(f"The {self.name} playbook crashed on this item; it was escalated, not dropped.")
+            self._record_case(ctx, f"[ESCALATE] {self.name} analysis failed", out["summary"])
         if ctx.tainted:
             notes.append("Prompt-injection content was detected in untrusted data "
                          f"({', '.join(ctx.taint_reasons)}). Auto-close is disabled; a human must review.")
@@ -63,3 +73,10 @@ class Agent:
         audit.append({"event": "run_end", "run": ctx.run_id, "agent": self.name, "verdict": verdict,
                       "confidence": report.confidence, "tainted": ctx.tainted})
         return report
+
+    def _record_case(self, ctx: RunContext, title: str, body: str):
+        try:
+            self.h.gateway.call(ctx, ToolCall("create_ticket", {"title": title, "body": body, "severity": "high"},
+                                              "playbook failure"))
+        except Exception:
+            pass  # the report and audit log still carry the failure

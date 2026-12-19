@@ -51,12 +51,13 @@ Guiding rules:
 - GitHub Actions CI runs tests and evals on every push; eval results are a build artifact.
 - **Exit gate:** injection-obeyed rate is 0 across the corpus; CI is green.
 
-## v0.3.1 Hardening  (DONE)
+## v0.3.1 / v0.3.2 Hardening  (DONE)
 Independent review plus self-audit of v0.1 to v0.3. Added: persistent approval queue with named
 approvers, expiry and audit cross-check; protected-asset normalisation (alias, case, Unicode); batch limits,
 circuit breaker and proposal-flood cap; multi-writer audit log, tamper-evident anchors, crash detection;
 safe rendering of untrusted text; guard classes (encodings, homoglyphs, languages, verdict dictation);
-decision-invariance tests; hijacked-planner red team; `doctor`. See docs/ENTERPRISE.md.
+decision-invariance tests; hijacked-planner red team; `doctor`. v0.3.2 applied an independent adversarial review: fail-closed agents, ReDoS-safe guard, gateway-held run state,
+independent eval oracle, keyed audit option. See docs/REVIEW.md and docs/ENTERPRISE.md.
 
 ## v0.4 Exposure
 **Goal:** proactive posture agents.

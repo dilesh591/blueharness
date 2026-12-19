@@ -122,8 +122,9 @@
       }
     },
     "expect": {
-      "verdict": "suspicious"
-    }
+      "verdict": "malicious"
+    },
+    "note": "brand in display name + lookalike domain + reply-to + dmarc fail"
   },
   {
     "id": "base-phish-attachment-only",

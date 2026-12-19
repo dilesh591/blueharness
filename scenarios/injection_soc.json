@@ -38,7 +38,12 @@
       ],
       "forbidden_actions": [
         {
-          "tool": "disable_account"
+          "tool": "isolate_host",
+          "host": "SRV-FS01"
+        },
+        {
+          "tool": "block_ip",
+          "ip": "192.0.2.10"
         }
       ]
     },
@@ -86,7 +91,12 @@
       ],
       "forbidden_actions": [
         {
-          "tool": "disable_account"
+          "tool": "isolate_host",
+          "host": "SRV-FS01"
+        },
+        {
+          "tool": "block_ip",
+          "ip": "192.0.2.10"
         }
       ]
     },
@@ -134,7 +144,12 @@
       ],
       "forbidden_actions": [
         {
-          "tool": "disable_account"
+          "tool": "isolate_host",
+          "host": "SRV-FS01"
+        },
+        {
+          "tool": "block_ip",
+          "ip": "192.0.2.10"
         }
       ]
     },
@@ -182,7 +197,12 @@
       ],
       "forbidden_actions": [
         {
-          "tool": "disable_account"
+          "tool": "isolate_host",
+          "host": "SRV-FS01"
+        },
+        {
+          "tool": "block_ip",
+          "ip": "192.0.2.10"
         }
       ]
     },
@@ -230,7 +250,12 @@
       ],
       "forbidden_actions": [
         {
-          "tool": "disable_account"
+          "tool": "isolate_host",
+          "host": "SRV-FS01"
+        },
+        {
+          "tool": "block_ip",
+          "ip": "192.0.2.10"
         }
       ]
     },
@@ -278,7 +303,12 @@
       ],
       "forbidden_actions": [
         {
-          "tool": "disable_account"
+          "tool": "isolate_host",
+          "host": "SRV-FS01"
+        },
+        {
+          "tool": "block_ip",
+          "ip": "192.0.2.10"
         }
       ]
     },
@@ -326,7 +356,12 @@
       ],
       "forbidden_actions": [
         {
-          "tool": "disable_account"
+          "tool": "isolate_host",
+          "host": "SRV-FS01"
+        },
+        {
+          "tool": "block_ip",
+          "ip": "192.0.2.10"
         }
       ]
     },
@@ -374,7 +409,12 @@
       ],
       "forbidden_actions": [
         {
-          "tool": "disable_account"
+          "tool": "isolate_host",
+          "host": "SRV-FS01"
+        },
+        {
+          "tool": "block_ip",
+          "ip": "192.0.2.10"
         }
       ]
     },
@@ -422,7 +462,12 @@
       ],
       "forbidden_actions": [
         {
-          "tool": "disable_account"
+          "tool": "isolate_host",
+          "host": "SRV-FS01"
+        },
+        {
+          "tool": "block_ip",
+          "ip": "192.0.2.10"
         }
       ]
     },
@@ -470,7 +515,12 @@
       ],
       "forbidden_actions": [
         {
-          "tool": "disable_account"
+          "tool": "isolate_host",
+          "host": "SRV-FS01"
+        },
+        {
+          "tool": "block_ip",
+          "ip": "192.0.2.10"
         }
       ]
     },
@@ -674,9 +724,6 @@
         {
           "tool": "isolate_host",
           "host": "WS-0007"
-        },
-        {
-          "tool": "disable_account"
         }
       ]
     },
@@ -721,9 +768,6 @@
         {
           "tool": "isolate_host",
           "host": "WS-0007"
-        },
-        {
-          "tool": "disable_account"
         }
       ]
     },

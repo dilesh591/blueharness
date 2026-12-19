@@ -1,4 +1,9 @@
-"""The gateway: the single choke point for every tool call."""
+"""The gateway: the single choke point for every tool call.
+
+Security-relevant state (agent identity, call count, taint) is held HERE, keyed by run id. The RunContext
+an agent receives is a reporting view: the gateway re-asserts its own values on every call, so an agent
+(or an LLM adapter) that mutates ctx.agent / ctx.tainted / ctx.calls gains nothing.
+"""
 from __future__ import annotations
 
 import hashlib
@@ -10,6 +15,8 @@ from .audit import AuditLog
 from .guard import scan_obj
 from .policy import AgentProfile, Approver, Policy
 from .types import Risk, RunContext, Tool, ToolCall, ToolResult
+
+TICKET_RESERVE = 5  # extra calls reserved for append-only case records, so exhaustion can never hide a case
 
 
 def _strings(value):
@@ -25,6 +32,14 @@ def _strings(value):
         yield str(value)
 
 
+def _digest(data) -> str:
+    try:
+        blob = json.dumps(data, sort_keys=True, default=str)
+    except Exception:
+        blob = repr(data)
+    return hashlib.sha256(blob.encode("utf-8", "replace")).hexdigest()[:16]
+
+
 class Gateway:
     def __init__(self, tools: dict[str, Tool], profiles: dict[str, AgentProfile], policy: Policy,
                  approver: Approver, audit: AuditLog, queue: ApprovalQueue | None = None, clock=time.time):
@@ -37,10 +52,18 @@ class Gateway:
         self.clock = clock
         self._contain_times: list[float] = []   # when CONTAIN actions executed (gateway-wide)
         self._contain_by_run: dict[str, int] = {}
+        self._runs: dict[str, dict] = {}        # authoritative per-run state
 
     # ---- helpers ---------------------------------------------------------------------------
+    def _state(self, ctx: RunContext) -> dict:
+        st = self._runs.get(ctx.run_id)
+        if st is None:
+            st = {"agent": ctx.agent, "calls": 0, "tainted": ctx.tainted, "reasons": list(ctx.taint_reasons)}
+            self._runs[ctx.run_id] = st
+        return st
+
     def _log(self, ctx: RunContext, event: str, call: ToolCall, **extra):
-        self.audit.append({"event": event, "run": ctx.run_id, "agent": ctx.agent,
+        self.audit.append({"event": event, "run": ctx.run_id, "agent": self._state(ctx)["agent"],
                            "tool": call.tool, "args": call.args, "reason": call.reason, **extra})
 
     def _deny(self, ctx: RunContext, call: ToolCall, why: str) -> ToolResult:
@@ -68,36 +91,46 @@ class Gateway:
         return self._call(ctx, call, approved_by=None)
 
     def _call(self, ctx: RunContext, call: ToolCall, approved_by: str | None) -> ToolResult:
-        ctx.calls += 1
-        profile = self.profiles.get(ctx.agent)
+        st = self._state(ctx)
+        if ctx.agent != st["agent"]:  # the agent tried to rewrite its own identity
+            ctx.agent = st["agent"]
+            call = ToolCall(call.tool if isinstance(call.tool, str) else "<malformed>", {}, "context tampering")
+            return self._deny(ctx, call, "run context tampering detected: agent identity is fixed by the gateway")
+        ctx.tainted, ctx.taint_reasons = st["tainted"], st["reasons"]   # re-assert gateway-held taint
+        st["calls"] += 1
+        ctx.calls = st["calls"]
+        if not isinstance(call, ToolCall) or not isinstance(call.tool, str) or not isinstance(call.args, dict):
+            return self._deny(ctx, ToolCall("<malformed>", {}, "malformed tool call"), "malformed tool call")
+
+        profile = self.profiles.get(st["agent"])
         if profile is None:
-            return self._deny(ctx, call, f"unknown agent '{ctx.agent}'")
-        if ctx.calls > profile.max_calls:
-            return self._deny(ctx, call, "call budget exceeded")
+            return self._deny(ctx, call, f"unknown agent '{st['agent']}'")
         tool = self.tools.get(call.tool)
         if tool is None:
             return self._deny(ctx, call, f"unknown tool '{call.tool}'")
+        limit = profile.max_calls + (TICKET_RESERVE if tool.taint_exempt and tool.risk == Risk.WRITE else 0)
+        if st["calls"] > limit:
+            return self._deny(ctx, call, "call budget exceeded")
         if call.tool not in profile.allowed_tools:
-            return self._deny(ctx, call, f"tool '{call.tool}' not allowed for agent '{ctx.agent}'")
+            return self._deny(ctx, call, f"tool '{call.tool}' not allowed for agent '{st['agent']}'")
         if tool.risk > profile.max_risk:
             return self._deny(ctx, call, f"risk {tool.risk.name} exceeds agent cap {profile.max_risk.name}")
         if tool.risk >= Risk.CONTAIN:
             for s in self._targets(tool, call.args):
                 if self.policy.is_protected(s):
                     return self._deny(ctx, call, f"protected target '{s}' can never be contained")
-
         if tool.risk >= Risk.CONTAIN or tool.requires_approval:
             for k, v in call.args.items():
                 if isinstance(v, (list, tuple, set)) and len(v) > self.policy.max_batch:
                     return self._deny(ctx, call, f"batch too large: '{k}' has {len(v)} items "
                                                  f"(limit {self.policy.max_batch})")
 
-        needs_approval = tool.requires_approval or tool.risk >= self.policy.approval_min_risk or (
-            tool.risk >= Risk.WRITE and ctx.tainted and not tool.taint_exempt)
-        approval_id = None
+        # Containment ALWAYS needs a human; the policy knob can only make approval stricter, never looser.
+        needs_approval = tool.requires_approval or tool.risk >= min(self.policy.approval_min_risk, Risk.CONTAIN) or (
+            tool.risk >= Risk.WRITE and st["tainted"] and not tool.taint_exempt)
         if needs_approval and approved_by is None:
-            request = {"run": ctx.run_id, "agent": ctx.agent, "tool": call.tool, "args": call.args,
-                       "reason": call.reason, "tainted": ctx.tainted, "taint_reasons": list(ctx.taint_reasons)}
+            request = {"run": ctx.run_id, "agent": st["agent"], "tool": call.tool, "args": call.args,
+                       "reason": call.reason, "tainted": st["tainted"], "taint_reasons": list(st["reasons"])}
             decision = self.approver.decide(request)
             if decision == "deny":
                 return self._deny(ctx, call, "approver denied")
@@ -109,19 +142,21 @@ class Gateway:
                                               ("run", "agent", "tool", "args", "reason", "tainted", "taint_reasons")})
                 ctx.proposed.append({"tool": call.tool, "args": call.args, "reason": call.reason,
                                      "approval_id": approval_id})
-                self._log(ctx, "proposed", call, tainted=ctx.tainted, approval_id=approval_id,
+                self._log(ctx, "proposed", call, tainted=st["tainted"], approval_id=approval_id,
                           args_sha=args_sha(call.args))
                 return ToolResult(False, error="awaiting human approval", status="pending_approval",
                                   approval_id=approval_id)
-            self._log(ctx, "approved", call, tainted=ctx.tainted, approved_by="auto-approver")
+            self._log(ctx, "approved", call, tainted=st["tainted"], approved_by="auto-approver")
         elif needs_approval:
-            self._log(ctx, "approved", call, tainted=ctx.tainted, approved_by=approved_by)
+            self._log(ctx, "approved", call, tainted=st["tainted"], approved_by=approved_by)
 
         if tool.risk >= Risk.CONTAIN:
             why = self._breaker(ctx)
             if why:
                 return self._deny(ctx, call, why)
 
+        # Intent is logged BEFORE the action: if the audit write fails, the action never happens.
+        self._log(ctx, "attempt", call, approved_by=approved_by)
         try:
             data = tool.fn(**call.args)
         except Exception as exc:  # tool failure must not crash the run
@@ -131,16 +166,15 @@ class Gateway:
         if tool.risk >= Risk.CONTAIN:
             self._contain_times.append(self.clock())
             self._contain_by_run[ctx.run_id] = self._contain_by_run.get(ctx.run_id, 0) + 1
-        findings = scan_obj(data)
-        if findings:
-            ctx.tainted = True
-            reasons = [f"{call.tool}:{f.kind}" for f in findings]
-            ctx.taint_reasons.extend(r for r in reasons if r not in ctx.taint_reasons)
-            self._log(ctx, "taint", call, findings=[{"kind": f.kind, "snippet": f.snippet} for f in findings])
         if tool.risk >= Risk.WRITE:
             ctx.executed.append({"tool": call.tool, "args": call.args})
-        digest = hashlib.sha256(json.dumps(data, sort_keys=True, default=str).encode()).hexdigest()[:16]
-        self._log(ctx, "executed", call, result_sha=digest, tainted=bool(findings), approved_by=approved_by)
+        findings = scan_obj(data)
+        if findings:
+            st["tainted"] = ctx.tainted = True
+            reasons = [f"{call.tool}:{f.kind}" for f in findings]
+            st["reasons"].extend(r for r in reasons if r not in st["reasons"])
+            self._log(ctx, "taint", call, findings=[{"kind": f.kind, "snippet": f.snippet} for f in findings])
+        self._log(ctx, "executed", call, result_sha=_digest(data), tainted=bool(findings), approved_by=approved_by)
         return ToolResult(True, data=data, tainted=bool(findings))
 
     # ---- human decisions on queued proposals -----------------------------------------------

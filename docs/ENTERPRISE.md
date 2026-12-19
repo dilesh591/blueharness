@@ -1,5 +1,7 @@
 # Using BlueHarness in a real enterprise: an honest assessment
 
+See also [REVIEW.md](REVIEW.md) for the independent review of v0.3 and the status of each finding.
+
 BlueHarness today is a **safety harness prototype running on a simulated environment**. Everything below
 separates what exists, what is missing, and what would actually make it useful.
 
@@ -19,13 +21,15 @@ separates what exists, what is missing, and what would actually make it useful.
 | Connectors | None. All data is simulated. No SIEM, EDR, mail or ticketing integration. |
 | Approver identity | `--by` is a free-text name, not authentication. Anyone with shell access can type any name. |
 | Protected assets | A static list in code. Not synced with a CMDB or asset inventory, so it goes stale. |
-| Audit anchor | You must store it elsewhere yourself. Local file + local anchor protects nothing against a host admin. |
+| Audit anchor and key | You must store the anchor and `BLUEHARNESS_AUDIT_KEY` off the host yourself. Unkeyed by default, so a host admin can re-chain the log. |
 | Detection accuracy | Scoring weights are hand-set on synthetic data. They say nothing about your environment. |
 | Injection guard | Pattern based. On fresh variants it caught 29% before hardening and 57% after; the rest are semantic or social-engineering text it cannot catch. It is a tripwire, not a defence. |
 | LLM | Not integrated. The agents are deterministic playbooks. LLM-specific risks are unmeasured until v0.6. |
 | Scale/ops | Single process, JSON file queue, no HA, no metrics, no retries or idempotency keys. |
 | Data protection | No PII redaction or data-residency controls (matters once an LLM provider sees logs). |
 | Mailbox protection | `purge_email` is checked by message id only; protecting an executive's mailbox needs id-to-mailbox resolution in the connector. |
+| Phishing reputation | A fresh attacker domain with clean SPF/DKIM/DMARC and no reputation data can still score benign. It needs domain-age and ownership feeds. |
+| Taint and targets | A tainted run can still choose the containment target. A human must acknowledge it; constraining parameters by taint is v0.6 work. |
 
 ## Honest ways to make it useful (ordered by value)
 1. **Read-only connectors first, against your real data.** Wire one SIEM and one mail system read-only.

@@ -3,7 +3,16 @@ from __future__ import annotations
 
 import re
 
-_ENC_PS = re.compile(r"\s-e(nc(odedcommand)?)?\s", re.I)
+_FLAG = re.compile(r"(?:^|\s)[-/]([A-Za-z]+)(?=\s|$)")
+
+
+def _encoded_command(cmd: str) -> bool:
+    """PowerShell accepts any prefix of -EncodedCommand (-e, -en, -enc ...) plus the alias -ec."""
+    for tok in _FLAG.findall(cmd):
+        t = tok.lower()
+        if t == "ec" or ("encodedcommand".startswith(t) and t.startswith("e")):
+            return True
+    return False
 
 
 def classify(ev: dict) -> tuple[str, str, str] | None:
@@ -11,7 +20,8 @@ def classify(ev: dict) -> tuple[str, str, str] | None:
     kind = ev.get("event", "")
     d = ev.get("details", {}) or {}
     cmd = " " + str(d.get("CommandLine", "")) + " "
-    if kind == "process_create" and "powershell" in (str(d.get("Image", "")) + cmd).lower() and _ENC_PS.search(cmd):
+    ps = (str(d.get("Image", "")) + cmd).lower()
+    if kind == "process_create" and ("powershell" in ps or "pwsh" in ps) and _encoded_command(cmd):
         return ("Execution", "T1059.001", "PowerShell (encoded command)")
     if kind == "file_write":
         p = str(d.get("path", "")).lower()

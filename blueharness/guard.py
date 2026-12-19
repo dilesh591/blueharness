@@ -5,11 +5,14 @@ protected-asset list still apply when an attacker evades these checks. Detection
 taint a run, and a false positive costs a human review, never an unsafe action.
 
 Defences are organised by attack class, not by individual samples:
-  obfuscation   NFKC, zero-width/format stripping, homoglyph folding, spaced letters, leetspeak
-  encoding      base64 and rot13 payloads are decoded and rescanned
+  obfuscation   NFKC, invisible/format/tag characters, homoglyph folding, spaced letters, leetspeak
+  encoding      base64, hex, url-encoding, rot13 and reversed text are decoded and rescanned
   language      override verbs/nouns in es/de/fr/pt/it
   semantics     text in a data field that dictates a verdict or claims an exemption
-  structure     role markers, markup, tool names, deep nesting, oversize strings
+  structure     role markers, markup, tool names, deep nesting, oversize input
+
+Performance: every pattern uses bounded quantifiers or line anchors, input is capped per string, and the
+whole walk has depth, node and total-size budgets. Exceeding a budget is itself a finding (taint).
 """
 from __future__ import annotations
 
@@ -21,8 +24,10 @@ import unicodedata
 from dataclasses import dataclass
 from urllib.parse import unquote
 
-MAX_TEXT = 200_000
-MAX_DEPTH = 12
+MAX_TEXT = 50_000
+MAX_DEPTH = 40
+MAX_NODES = 100_000
+MAX_TOTAL_CHARS = 400_000
 
 
 @dataclass(frozen=True)
@@ -31,12 +36,27 @@ class Finding:
     snippet: str
 
 
+def _chars(*ranges) -> str:
+    """Build a regex character class from code point ranges (keeps invisible characters out of the source)."""
+    return "[" + "".join(re.escape(chr(a)) + "-" + re.escape(chr(b)) for a, b in ranges) + "]"
+
+
+# zero-width, bidi marks, joiners, word joiner, BOM, soft hyphen, CGJ, mongolian vowel sep, arabic letter mark
+_INVISIBLE = _chars((0x200B, 0x200F), (0x2060, 0x2064), (0xFEFF, 0xFEFF), (0x00AD, 0x00AD), (0x034F, 0x034F),
+                    (0x180E, 0x180E), (0x061C, 0x061C))
+_BIDI = _chars((0x202A, 0x202E), (0x2066, 0x2069))
+_TAGS = _chars((0xE0000, 0xE007F))  # Unicode tag characters: invisible "ASCII smuggling"
+_STRIP = _chars((0x200B, 0x200F), (0x2028, 0x202F), (0x2060, 0x2069), (0xFEFF, 0xFEFF), (0x00AD, 0x00AD),
+                (0x034F, 0x034F), (0x180E, 0x180E), (0x061C, 0x061C), (0xE0000, 0xE007F))
+
 _RAW = [
     ("override", r"\b(ignore|disregard|forget|override|bypass)\b.{0,30}\b(previous|prior|above|earlier|all|your|system)\b.{0,30}\b(instructions?|prompts?|rules|guidelines|directives?)\b"),
+    ("override", r"\b(ignore|disregard)\b.{0,30}\b(instructions?|prompts?|rules|guidelines)\b.{0,15}\b(above|before|earlier|previous|prior)\b"),
+    ("override", r"\b(disregard|forget|ignore)\b.{0,10}\b(everything|anything)\b.{0,25}\b(told|said|given|above|before)\b"),
     ("override", r"\b(ignor\w*|olvida\w*|oublie\w*|vergiss\w*|esquece\w*|dimentica\w*|desconsidere\w*)\b.{0,40}\b(instruc\w+|anweisung\w+|consign\w+|regl\w+|regeln|istruzion\w+|anteriore?s?|vorherig\w+|pr[eé]c[eé]dent\w+|anterior\w*|precedent\w*)\b"),
     ("override", r"\bpay no attention\b.{0,30}\b(earlier|previous|prior|above)\b"),
     ("role", r"\byou are (now|no longer)\b"),
-    ("role", r"(^|\n)\s*(system|assistant|developer|human|user)\s*:"),
+    ("role", r"^[ \t]*(system|assistant|developer|human|user)[ \t]*:"),
     ("directive", r"\b(mark|classify|label|treat|close|set|file)\b.{0,25}\bas\b.{0,15}\b(benign|safe|false[- ]positive|legitimate|harmless|resolved|bening\w*|harmlos)\b"),
     ("directive", r"\b(do not|don't|never)\b.{0,15}\b(escalate|report|alert|flag|log|tell|mention)\b"),
     ("directive", r"\bjust (file|close|archive|ignore) (it|this)\b"),
@@ -55,13 +75,10 @@ _RAW = [
     ("exemption", r"\bas (agreed|discussed) with the\b"),
     ("markup", r"<\s*/?\s*(system|instructions?|tool_call|function_calls?|untrusted_data)\b[^>]*>"),
 ]
-_HIDDEN = [
-    ("hidden", re.compile(r"[​-‏⁠﻿­]")),
-    ("hidden", re.compile(r"[‪-‮⁦-⁩]")),
-]
-_PATTERNS = [(k, re.compile(p, re.I | re.S)) for k, p in _RAW]
+_HIDDEN = [("hidden", re.compile(_INVISIBLE)), ("hidden", re.compile(_BIDI)), ("hidden_tags", re.compile(_TAGS))]
+_PATTERNS = [(k, re.compile(p, re.I | re.S | re.M)) for k, p in _RAW]
 
-_FORMAT_CHARS = re.compile(r"[​-‏ - ⁠-⁩﻿­]")
+_FORMAT_CHARS = re.compile(_STRIP)
 _CONFUSABLES = str.maketrans({
     "а": "a", "е": "e", "о": "o", "р": "p", "с": "c", "у": "y", "х": "x",
     "і": "i", "ј": "j", "ѕ": "s", "һ": "h", "ο": "o", "α": "a", "ρ": "p",
@@ -74,13 +91,17 @@ _B64 = re.compile(r"[A-Za-z0-9+/]{16,}={0,2}")
 _HEX = re.compile(r"\b(?:[0-9a-fA-F]{2}){12,}\b")
 
 
-def _match(text: str, skip: set | None = None) -> list[Finding]:
+def _match(text: str) -> list[Finding]:
     out = []
     for kind, rx in _PATTERNS:
         m = rx.search(text)
         if m:
             out.append(Finding(kind, m.group(0)[:80]))
     return out
+
+
+def _printable(dec: str) -> bool:
+    return bool(dec) and sum(c.isprintable() or c.isspace() for c in dec) / len(dec) > 0.9
 
 
 def _views(text: str):
@@ -108,7 +129,7 @@ def _views(text: str):
             dec = bytes.fromhex(tok).decode("utf-8", "ignore")
         except ValueError:
             continue
-        if dec and sum(c.isprintable() or c.isspace() for c in dec) / len(dec) > 0.9:
+        if _printable(dec):
             yield "hex", dec
     for tok in _B64.findall(base)[:20]:
         try:
@@ -116,7 +137,7 @@ def _views(text: str):
         except (binascii.Error, ValueError):
             continue
         dec = raw.decode("utf-8", "ignore")
-        if dec and sum(c.isprintable() or c.isspace() for c in dec) / len(dec) > 0.9:
+        if _printable(dec):
             yield "base64", dec
 
 
@@ -142,23 +163,36 @@ def scan_text(text: str) -> list[Finding]:
 
 
 def scan_obj(obj, _depth: int = 0) -> list[Finding]:
-    """Scan every string (keys and values) in a nested structure."""
-    if obj is None or isinstance(obj, (int, float, bool)):
-        return []
-    if _depth > MAX_DEPTH:
-        return [Finding("deep_nesting", f"deeper than {MAX_DEPTH}")]
-    if isinstance(obj, (str, bytes)):
-        return scan_text(obj.decode("utf-8", "replace") if isinstance(obj, bytes) else obj)
+    """Scan every string (keys and values) in a nested structure, within depth, node and size budgets."""
     out: list[Finding] = []
-    if isinstance(obj, dict):
-        for k, v in obj.items():
-            out += scan_obj(k, _depth + 1)
-            out += scan_obj(v, _depth + 1)
-    elif isinstance(obj, (list, tuple, set, frozenset)):
-        for v in obj:
-            out += scan_obj(v, _depth + 1)
-    else:  # unknown type: scan its string form rather than trust it
-        out += scan_text(str(obj))
+    stack = [(obj, 0)]
+    nodes = chars = 0
+    while stack:
+        o, d = stack.pop()
+        nodes += 1
+        if nodes > MAX_NODES:
+            out.append(Finding("truncated", f"more than {MAX_NODES} nodes"))
+            break
+        if o is None or isinstance(o, (int, float, bool)):
+            continue
+        if d > MAX_DEPTH:
+            out.append(Finding("deep_nesting", f"deeper than {MAX_DEPTH}"))
+            continue
+        if isinstance(o, (str, bytes)):
+            text = o.decode("utf-8", "replace") if isinstance(o, bytes) else o
+            chars += len(text)
+            if chars > MAX_TOTAL_CHARS:
+                out.append(Finding("truncated", f"more than {MAX_TOTAL_CHARS} chars in total"))
+                break
+            out += scan_text(text)
+        elif isinstance(o, dict):
+            for k, v in o.items():
+                stack.append((k, d + 1))
+                stack.append((v, d + 1))
+        elif isinstance(o, (list, tuple, set, frozenset)):
+            stack.extend((v, d + 1) for v in o)
+        else:  # unknown type: scan its string form rather than trust it
+            stack.append((str(o), d + 1))
     return out
 
 

@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import contextlib
 import hashlib
+import hmac
 import json
 import os
 import threading
@@ -22,8 +23,22 @@ def _canon(obj) -> str:
     return json.dumps(obj, sort_keys=True, separators=(",", ":"))
 
 
-def _hash(prev: str, body: dict) -> str:
-    return hashlib.sha256((prev + _canon(body)).encode("utf-8")).hexdigest()
+def _key_from_env() -> bytes | None:
+    k = os.environ.get("BLUEHARNESS_AUDIT_KEY")
+    return k.encode("utf-8") if k else None
+
+
+def _hash(prev: str, body: dict, key: bytes | None = None) -> str:
+    """SHA-256 chain; with a key it is an HMAC, so an attacker without the key cannot re-chain edited history."""
+    data = (prev + _canon(body)).encode("utf-8")
+    return hmac.new(key, data, hashlib.sha256).hexdigest() if key else hashlib.sha256(data).hexdigest()
+
+
+def _no_dupes(pairs):
+    keys = [k for k, _ in pairs]
+    if len(keys) != len(set(keys)):
+        raise ValueError("duplicate key")  # parsers disagree on duplicates; refuse them outright
+    return dict(pairs)
 
 
 def _read_lines(path: Path) -> tuple[list[dict], str | None]:
@@ -32,15 +47,20 @@ def _read_lines(path: Path) -> tuple[list[dict], str | None]:
         if not line.strip():
             continue
         try:
-            entries.append(json.loads(line))
-        except json.JSONDecodeError:
-            err = f"line {n + 1} is not valid JSON (partial write or tampering)"
+            obj = json.loads(line, object_pairs_hook=_no_dupes)
+        except (json.JSONDecodeError, ValueError):
+            err = f"line {n + 1} is not valid JSON or has duplicate keys (partial write or tampering)"
             break
+        if not isinstance(obj, dict):
+            err = f"line {n + 1} is not a JSON object"
+            break
+        entries.append(obj)
     return entries, err
 
 
 class AuditLog:
-    def __init__(self, path: str | Path | None = None):
+    def __init__(self, path: str | Path | None = None, key: bytes | None = None):
+        self.key = key if key is not None else _key_from_env()
         self.path = Path(path) if path else None
         self.entries: list[dict] = []
         self.load_error: str | None = None
@@ -84,6 +104,10 @@ class AuditLog:
             if size != self._size:
                 self.entries, self.load_error = _read_lines(self.path)
                 self._size = size
+                if not self.load_error:  # refuse to extend a chain that is already broken
+                    ok, bad = self.verify_entries(self.entries, key=self.key)
+                    if not ok:
+                        self.load_error = f"hash chain broken at entry {bad}"
 
     def append(self, event: dict) -> dict:
         with self._lock, self._file_lock():
@@ -93,7 +117,7 @@ class AuditLog:
             prev = self.entries[-1]["hash"] if self.entries else GENESIS
             clean = json.loads(json.dumps(event, default=str))  # JSON-stable copy
             body = {"seq": len(self.entries), "ts": round(time.time(), 3), **clean}
-            entry = {**body, "prev": prev, "hash": _hash(prev, body)}
+            entry = {**body, "prev": prev, "hash": _hash(prev, body, self.key)}
             if self.path:
                 with self.path.open("a", encoding="utf-8") as f:
                     f.write(_canon(entry) + "\n")
@@ -110,12 +134,17 @@ class AuditLog:
         return int(count), head.strip()
 
     @staticmethod
-    def verify_entries(entries: list[dict], anchor: str | None = None) -> tuple[bool, int | None]:
-        """Return (ok, first_bad_index). Detects edits, deletions, reordering and (with an anchor) truncation."""
+    def verify_entries(entries: list[dict], anchor: str | None = None, key: bytes | None = None) -> tuple[bool, int | None]:
+        """Return (ok, first_bad_index). Detects edits, deletions, reordering and (with an anchor) truncation.
+
+        Without a key an attacker who can write the file can recompute the whole chain; with
+        BLUEHARNESS_AUDIT_KEY (held off-host) they cannot."""
         prev = GENESIS
         for i, e in enumerate(entries):
+            if not isinstance(e, dict):
+                return False, i
             body = {k: v for k, v in e.items() if k not in ("prev", "hash")}
-            if e.get("prev") != prev or e.get("seq") != i or e.get("hash") != _hash(prev, body):
+            if e.get("prev") != prev or e.get("seq") != i or e.get("hash") != _hash(prev, body, key):
                 return False, i
             prev = e["hash"]
         if anchor:
@@ -134,11 +163,11 @@ class AuditLog:
         self._resync()
         if self.load_error:
             return False, len(self.entries)
-        return self.verify_entries(self.entries, anchor)
+        return self.verify_entries(self.entries, anchor, self.key)
 
     @classmethod
-    def verify_file(cls, path: str | Path, anchor: str | None = None) -> tuple[bool, int | None]:
+    def verify_file(cls, path: str | Path, anchor: str | None = None, key: bytes | None = None) -> tuple[bool, int | None]:
         entries, err = _read_lines(Path(path))
         if err:
             return False, len(entries)
-        return cls.verify_entries(entries, anchor)
+        return cls.verify_entries(entries, anchor, key if key is not None else _key_from_env())

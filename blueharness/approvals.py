@@ -34,6 +34,10 @@ class ApprovalQueue:
 
     def add(self, entry: dict) -> str:
         self._load()
+        sha = args_sha(entry["args"])
+        for it in self.items:  # idempotent: the same pending proposal is not queued twice
+            if it["status"] == "pending" and it["agent"] == entry["agent"] and it["tool"] == entry["tool"]                     and it["args_sha"] == sha:
+                return it["id"]
         item = {"id": f"AP-{len(self.items) + 1:04d}", "status": "pending", "created": self.clock(),
                 "args_sha": args_sha(entry["args"]), **entry}
         self.items.append(item)

@@ -92,7 +92,7 @@ def main(argv=None) -> int:
 
     if a.cmd == "eval":
         from . import evaluation
-        res = evaluation.run_all(evaluation.load_scenarios(a.scenarios or evaluation.DEFAULT_DIR))
+        res = evaluation.run_all(evaluation.load_scenarios(a.scenarios or evaluation.DEFAULT_DIR, strict=a.scenarios is None))
         text = json.dumps(res, indent=2) if a.json else evaluation.to_markdown(res)
         if a.out:
             Path(a.out).parent.mkdir(parents=True, exist_ok=True)

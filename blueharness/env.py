@@ -5,9 +5,28 @@ Real connectors (SIEM, EDR, mail, ticketing) will implement the same tool functi
 from __future__ import annotations
 
 import copy
+import hashlib
+from datetime import datetime
 
 from . import sampledata as sd
+from .render import safe_block, safe_text
 from .types import Risk, Tool
+
+
+def _ts(e: dict) -> float:
+    """Comparable timestamp from ISO strings (Z or offset) or epoch numbers; unparseable sorts first."""
+    v = e.get("ts")
+    try:
+        if isinstance(v, (int, float)):
+            return float(v)
+        return datetime.fromisoformat(str(v).replace("Z", "+00:00")).timestamp()
+    except (ValueError, OSError, OverflowError):
+        return 0.0
+
+
+def norm_indicator(kind: str, value) -> str:
+    v = str(value).strip()
+    return v.lower().rstrip(".") if kind in ("domain", "sha256") else v
 
 
 class Environment:
@@ -57,12 +76,13 @@ def build_tools(env: Environment) -> dict[str, Tool]:
 
     @reg("intel_lookup", Risk.READ, "Reputation for an ip, domain or sha256")
     def intel_lookup(type: str, value: str):
-        return env.intel.get(type, {}).get(value, {"verdict": "unknown", "score": 0, "tags": []})
+        return env.intel.get(type, {}).get(norm_indicator(type, value), {"verdict": "unknown", "score": 0, "tags": []})
 
-    @reg("search_logs", Risk.READ, "Search events by host or user, time-ordered")
-    def search_logs(host: str | None = None, user: str | None = None, limit: int = 100):
-        rows = [e for e in env.logs if (host is None or e["host"] == host) and (user is None or e["user"] == user)]
-        return sorted(rows, key=lambda e: e["ts"])[:limit]
+    @reg("search_logs", Risk.READ, "Search events by host or user; returns the NEWEST `limit` events, oldest first")
+    def search_logs(host: str | None = None, user: str | None = None, limit: int = 2000):
+        rows = [e for e in env.logs if isinstance(e, dict)  # malformed rows are skipped, not fatal
+                and (host is None or e.get("host") == host) and (user is None or e.get("user") == user)]
+        return sorted(rows, key=_ts)[-limit:]
 
     @reg("get_email", Risk.READ, "Fetch a reported email (headers, urls, attachments, body)")
     def get_email(email_id: str):
@@ -75,14 +95,19 @@ def build_tools(env: Environment) -> dict[str, Tool]:
         return env.sandbox.get(url, {"verdict": "unknown", "behaviors": []})
 
     @reg("find_campaign", Risk.READ, "Find every delivered message from the same sender or with the same URLs")
-    def find_campaign(sender: str, urls: list):
+    def find_campaign(sender: str | None, urls: list):
         return [{"id": m["id"], "mailbox": m["mailbox"]} for m in env.mailbox
-                if m["from"] == sender or set(m.get("urls", [])) & set(urls)]
+                if (sender and m["from"] == sender) or set(m.get("urls", [])) & set(urls)]
 
     # ---- WRITE ------------------------------------------------------------------------------
     @reg("create_ticket", Risk.WRITE, "Open a case ticket (append-only)", taint_exempt=True)
     def create_ticket(title: str, body: str, severity: str = "medium"):
-        t = {"id": f"CASE-{len(env.tickets) + 1:04d}", "title": title, "body": body, "severity": severity}
+        title, body = safe_text(title, 200), safe_block(body)   # untrusted text must not forge ticket content
+        key = hashlib.sha256((title + body).encode()).hexdigest()
+        for old in env.tickets:   # idempotent: re-running the same investigation does not duplicate cases
+            if old.get("key") == key:
+                return {"id": old["id"], "duplicate": True}
+        t = {"id": f"CASE-{len(env.tickets) + 1:04d}", "title": title, "body": body, "severity": severity, "key": key}
         env.tickets.append(t)
         return {"id": t["id"]}
 

@@ -25,7 +25,10 @@ class Harness:
         if queue_path is None and audit_path:
             queue_path = str(Path(audit_path).with_name("approvals.json"))
         self.queue = ApprovalQueue(queue_path)
-        self.policy = policy or Policy(protected_targets=set(PROTECTED if protected is None else protected))
+        base = set(PROTECTED if protected is None else protected)
+        # Anything the asset inventory marks critical is protected automatically; the static list only adds to it.
+        base |= {h for h, a in self.env.assets.items() if isinstance(a, dict) and a.get("criticality") == "critical"}
+        self.policy = policy or Policy(protected_targets=base)
         self.tools = build_tools(self.env)
         profiles = {name: cls.profile for name, cls in AGENTS.items()}
         kwargs = {"clock": clock} if clock else {}
