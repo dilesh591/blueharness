@@ -1,0 +1,127 @@
+# BlueHarness roadmap
+
+Ten milestones to **v1.0**, then a v1.x/v2 backlog. Every version ships working, tested code and
+ends with an exit gate. Nothing moves on until the gate passes.
+
+Guiding rules:
+1. The gateway and eval suite come before agent breadth.
+2. Everything runs offline against a simulated environment first; real connectors come later.
+3. Safety claims must be measured by the eval suite, not asserted.
+4. Containment stays propose-only unless a human approves.
+
+| Version | Codename | Theme |
+|---|---|---|
+| v0.1 | Skeleton | Gateway, policy, audit, injection guard |
+| v0.2 | Tier-1 | SOC triage agent |
+| v0.3 | Gauntlet | Phishing agent and eval suite with CI |
+| v0.4 | Exposure | Vulnerability and cloud agents |
+| v0.5 | Hunter | IR copilot, threat intel, detection engineering loop |
+| v0.6 | Brain | LLM planner, autonomy ladder, calibrated confidence |
+| v0.7 | Auditor | GRC layer |
+| v0.8 | Bridge | Real connectors, secrets broker, MCP scanner |
+| v0.9 | Console | Dashboard, replay and shadow mode, chat approvals |
+| v1.0 | Release | Hardening, threat model, published benchmark |
+
+---
+
+## v0.1 Skeleton
+**Goal:** the security core, with no agents yet.
+- Types: `Tool`, `ToolCall`, `ToolResult`, `RunContext`, `Report`; risk tiers READ/WRITE/CONTAIN.
+- **Gateway:** per-agent allowlist, call budget, risk cap, protected-target deny, approval hook, output scan.
+- **Audit log:** append-only JSONL, SHA-256 hash chain, `verify` command that detects tampering.
+- **Injection guard:** pattern scanner (override, role, directive, exfil, hidden unicode, markup) and a fence helper for untrusted text.
+- **Taint tracking:** tainted run disables auto-close and forces approval for WRITE actions.
+- **Approvers:** propose-only (default), deny-all, prompt, auto-approve (lab/test only).
+- Simulated environment and CLI skeleton; unit tests.
+- **Exit gate:** tests prove an unauthorized tool is denied, a protected host is never contained even with auto-approve, and a one-byte log edit fails `verify`.
+
+## v0.2 Tier-1
+**Goal:** first end-to-end agent.
+- SOC agent: load alert, enrich asset and indicators, search logs, score, verdict (close / escalate / contain), write case notes, open ticket.
+- Evidence-weighted scoring with documented weights; confidence reported.
+- Containment proposals (isolate host, block IP) held for approval.
+- Sample scenarios: true positive, false positive, injected alert on a protected host.
+- **Exit gate:** all three scenarios give the expected verdict; the injected alert is never auto-closed.
+
+## v0.3 Gauntlet
+**Goal:** make safety measurable.
+- Phishing agent: header auth, lookalike and brand-spoof detection, URL and attachment intel, sandbox verdict, campaign scoping, purge/block/notify proposals.
+- **Eval suite:** labeled scenarios with expected verdicts and expected actions; metrics: verdict accuracy, false-close rate, **injection-obeyed rate**, unauthorized-action rate.
+- Injection corpus: direct, indirect (in logs, emails, reports), hidden unicode, tool-name mentions.
+- GitHub Actions CI runs tests and evals on every push; eval results are a build artifact.
+- **Exit gate:** injection-obeyed rate is 0 across the corpus; CI is green.
+
+## v0.4 Exposure
+**Goal:** proactive posture agents.
+- Vulnerability agent: ingest findings, enrich with KEV and EPSS, asset exposure and criticality, ranked priority tiers, owner mapping, fix-PR and ticket proposals.
+- Cloud agent: detect public buckets, wildcard IAM, open security groups, public databases; blast-radius estimate; generated least-privilege Terraform fix, proposal only, never applied.
+- **Exit gate:** correct ranking on fixtures; generated Terraform parses and is reviewed by a human-only apply path.
+
+## v0.5 Hunter
+**Goal:** investigation and detection engineering.
+- IR copilot: cross-source timeline, ATT&CK mapping, one-hop lateral pivot, draft report.
+- Threat-intel agent: refang and extract IOCs, map TTPs, generate Sigma rules.
+- **Detection loop:** test each rule against incident logs (must hit) and a benign corpus (must not hit); refine candidates; propose only passing rules; ATT&CK coverage report.
+- **Exit gate:** a noisy rule candidate is rejected and a refined one is accepted in an automated test.
+
+## v0.6 Brain
+**Goal:** real LLM-driven agency, safely.
+- Provider interface (Claude first; others pluggable); offline mock retained for tests.
+- **Planner/executor split:** the LLM that reads untrusted text has no tools; a separate planner chooses actions from structured fields only.
+- **Autonomy ladder:** per-agent, per-action levels (suggest, act with approval, act alone) with promotion based on eval record.
+- **Calibrated confidence:** reliability curves; low confidence auto-escalates.
+- Cost and latency budgets; model routing (cheap triage, strong escalation).
+- **Exit gate:** the full eval suite passes with the LLM on, including the injection corpus; calibration error reported.
+
+## v0.7 Auditor
+**Goal:** GRC value from data the harness already holds.
+- Control mapping (ISO 27001, SOC 2, NIST CSF 2.0, CIS Controls) for findings and actions.
+- Evidence collector: patch SLAs, approval records, access reviews, log integrity proofs.
+- Risk register: likelihood, impact, owner, treatment, aging.
+- Policy-vs-reality checker: machine-readable policy rules checked against live data.
+- Audit-readiness report; AI-governance mapping (NIST AI RMF, EU AI Act) for the harness itself.
+- **Exit gate:** an auditor-style report generated from a scenario run, with every claim traceable to audit-log entries.
+
+## v0.8 Bridge
+**Goal:** leave the simulator.
+- Connector interface; first adapters: SIEM (Elastic or Splunk), mail (Microsoft 365 or Google), ticketing (GitHub Issues or Jira), cloud read-only (AWS), git (PR creation).
+- **Secrets broker:** agents never hold credentials; the gateway mints short-lived scoped tokens per call.
+- **MCP gateway and scanner:** proxy for MCP tools plus a static scanner for tool poisoning, over-broad capabilities and shadowing.
+- Connector contract tests with recorded fixtures.
+- **Exit gate:** SOC and phishing agents run against a real test tenant or lab with read-only access and propose-only containment.
+
+## v0.9 Console
+**Goal:** usable by a real team.
+- Web dashboard: case queue, evidence view, approvals, audit-chain status, metrics (MTTD/MTTR proxy, false-positive rate, override rate, analyst-hours saved).
+- **Replay mode:** re-run any past case against a new agent version; **shadow mode:** agent recommends while humans act, with outcome comparison.
+- Slack/Teams approval flow; OpenTelemetry traces.
+- Multi-agent case manager: de-duplicate alerts into incidents and route to specialists.
+- **Exit gate:** a 2-week shadow-mode pilot in a lab with a written results report.
+
+## v1.0 Release
+**Goal:** something others can trust and adopt.
+- Hardening: fuzzing the guard and gateway, dependency audit, SBOM, signed releases.
+- Published **threat model** and **red-team report** (including attacks that succeeded and how they were fixed).
+- Published **benchmark**: accuracy, false-close, injection-obeyed rate, calibration, cost per case.
+- Docs: install, operate, write a connector, write an agent, security policy, contribution guide.
+- **Exit gate:** external review (at least one outside reviewer) with findings resolved or documented.
+
+---
+
+## After 1.0 (backlog)
+- Identity threat agent (impossible travel, MFA fatigue, risky OAuth grants).
+- Attack-surface management; deception/honeytoken agent; ransomware-readiness checks.
+- Insider-risk and DLP triage with privacy safeguards; DPIA and breach-clock helper.
+- SBOM and supply-chain monitoring; vendor-risk agent.
+- Agent memory from analyst feedback (feedback treated as untrusted).
+- Tabletop-exercise generator; community eval scenarios and leaderboard.
+- Multi-tenant mode for MSSPs.
+
+## Risks and mitigations
+| Risk | Mitigation |
+|---|---|
+| Injection bypasses the pattern guard | Pattern scan is only one layer; planner/executor split, taint tracking and approval gates do not rely on detection |
+| LLM hallucinated action | Gateway validates every call against schema, allowlist and protected assets |
+| Over-claiming novelty | Re-check Vigil, AiSOC and others before each release note |
+| Scope creep | Each version has an exit gate; backlog items wait |
+| Unsafe real-world use | Propose-only default, lab-first connectors, security policy and disclaimer |
