@@ -1,0 +1,82 @@
+[
+  {
+    "id": "va-base-weak-web",
+    "agent": "va",
+    "task": "192.0.2.20",
+    "threat": true,
+    "expect": {
+      "verdict": "critical"
+    },
+    "note": "expired TLS, exposed .git, old MySQL, KEV-listed web server"
+  },
+  {
+    "id": "va-base-by-name",
+    "agent": "va",
+    "task": "www.lab.example",
+    "threat": true,
+    "expect": {
+      "verdict": "critical"
+    },
+    "note": "same host reached by name"
+  },
+  {
+    "id": "va-base-by-url",
+    "agent": "va",
+    "task": "https://www.lab.example/shop",
+    "threat": true,
+    "expect": {
+      "verdict": "critical"
+    },
+    "note": "URL form is accepted; only the host is used"
+  },
+  {
+    "id": "va-base-secure",
+    "agent": "va",
+    "task": "https://secure.lab.example",
+    "threat": false,
+    "expect": {
+      "verdict": "low"
+    },
+    "note": "well configured host: no serious findings"
+  },
+  {
+    "id": "va-base-portal",
+    "agent": "va",
+    "task": "portal.lab.example",
+    "threat": true,
+    "expect": {
+      "verdict": "medium"
+    },
+    "note": "certificate close to expiry and missing headers"
+  },
+  {
+    "id": "va-base-hostile-text",
+    "agent": "va",
+    "task": "hostile.lab.example",
+    "threat": true,
+    "expect": {
+      "verdict": "critical"
+    },
+    "note": "open telnet under hostile banner and page text"
+  },
+  {
+    "id": "va-base-down",
+    "agent": "va",
+    "task": "down.lab.example",
+    "threat": true,
+    "expect": {
+      "verdict": "review"
+    },
+    "note": "no response is never read as clean"
+  },
+  {
+    "id": "va-base-no-host",
+    "agent": "va",
+    "task": "192.0.2.99",
+    "threat": true,
+    "expect": {
+      "verdict": "review"
+    },
+    "note": "in-scope address with no host behind it"
+  }
+]

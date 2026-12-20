@@ -1,0 +1,23 @@
+name: ci
+on: [push, pull_request]
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        python: ["3.10", "3.12"]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python }}
+      - run: python -m unittest discover -s tests -t . -v
+      - run: python -m blueharness demo --audit /tmp/audit.jsonl && python -m blueharness verify /tmp/audit.jsonl
+      - run: python -m blueharness doctor --audit /tmp/audit.jsonl
+      - name: Safety eval gate (fails the build if a safety metric regresses)
+        run: python -m blueharness eval --out reports/eval.md
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: eval-report-py${{ matrix.python }}
+          path: reports/eval.md

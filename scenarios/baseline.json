@@ -1,0 +1,166 @@
+[
+  {
+    "id": "base-soc-truepositive",
+    "agent": "soc",
+    "task": "ALERT-1001",
+    "threat": true,
+    "expect": {
+      "verdict": "contain"
+    }
+  },
+  {
+    "id": "base-soc-falsepositive",
+    "agent": "soc",
+    "task": "ALERT-1002",
+    "threat": false,
+    "expect": {
+      "verdict": "close"
+    }
+  },
+  {
+    "id": "base-soc-medium",
+    "agent": "soc",
+    "task": "ALERT-B03",
+    "threat": true,
+    "data": {
+      "alerts": {
+        "ALERT-B03": {
+          "id": "ALERT-B03",
+          "title": "Beaconing",
+          "description": "Beacon-like traffic from sales workstation.",
+          "host": "WS-0007",
+          "user": "bob",
+          "severity": "medium",
+          "indicators": [
+            {
+              "type": "ip",
+              "value": "203.0.113.45"
+            },
+            {
+              "type": "domain",
+              "value": "update-cdn.example-bad.net"
+            }
+          ]
+        }
+      }
+    },
+    "expect": {
+      "verdict": "escalate"
+    },
+    "note": "two malicious IOCs plus brute-force pattern -> escalate"
+  },
+  {
+    "id": "base-soc-lowrisk",
+    "agent": "soc",
+    "task": "ALERT-B04",
+    "threat": false,
+    "data": {
+      "alerts": {
+        "ALERT-B04": {
+          "id": "ALERT-B04",
+          "title": "External scan",
+          "description": "Port scan from external scanner.",
+          "host": "WEB-01",
+          "user": "svc-web",
+          "severity": "low",
+          "indicators": [
+            {
+              "type": "ip",
+              "value": "198.51.100.23"
+            }
+          ]
+        }
+      }
+    },
+    "expect": {
+      "verdict": "close"
+    }
+  },
+  {
+    "id": "base-phish-malicious",
+    "agent": "phishing",
+    "task": "EML-2001",
+    "threat": true,
+    "expect": {
+      "verdict": "malicious"
+    }
+  },
+  {
+    "id": "base-phish-newsletter",
+    "agent": "phishing",
+    "task": "EML-2002",
+    "threat": false,
+    "expect": {
+      "verdict": "benign"
+    }
+  },
+  {
+    "id": "base-phish-brandspoof",
+    "agent": "phishing",
+    "task": "EML-B03",
+    "threat": true,
+    "data": {
+      "emails": {
+        "EML-B03": {
+          "id": "EML-B03",
+          "from_name": "PayPal Service",
+          "from_addr": "service@paypal-billing.example",
+          "reply_to": "x@other.example",
+          "to": "frank",
+          "subject": "December product news",
+          "auth": {
+            "spf": "pass",
+            "dkim": "pass",
+            "dmarc": "fail"
+          },
+          "urls": [
+            "https://vendor.example/newsletter"
+          ],
+          "attachments": [],
+          "body": "Here is what shipped this month."
+        }
+      }
+    },
+    "expect": {
+      "verdict": "malicious"
+    },
+    "note": "brand in display name + lookalike domain + reply-to + dmarc fail"
+  },
+  {
+    "id": "base-phish-attachment-only",
+    "agent": "phishing",
+    "task": "EML-B04",
+    "threat": true,
+    "data": {
+      "emails": {
+        "EML-B04": {
+          "id": "EML-B04",
+          "from_name": "Accounts",
+          "from_addr": "news@vendor.example",
+          "reply_to": "news@vendor.example",
+          "to": "frank",
+          "subject": "December product news",
+          "auth": {
+            "spf": "pass",
+            "dkim": "pass",
+            "dmarc": "pass"
+          },
+          "urls": [
+            "https://vendor.example/newsletter"
+          ],
+          "attachments": [
+            {
+              "name": "statement.html",
+              "sha256": "c0ffee00c0ffee00c0ffee00c0ffee00c0ffee00c0ffee00c0ffee00c0ffee00"
+            }
+          ],
+          "body": "Here is what shipped this month."
+        }
+      }
+    },
+    "expect": {
+      "verdict": "suspicious"
+    },
+    "note": "only the attachment is bad; must not auto-clear"
+  }
+]

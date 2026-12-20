@@ -1,9 +1,10 @@
-# build output and local state
-/bin/
-*.exe
-*.db
-*.db-journal
+__pycache__/
+*.pyc
+.venv/
 .env
-node_modules/
-.next/
-/data/
+.blueharness/
+audit*.jsonl
+reports/
+dist/
+build/
+*.egg-info/
