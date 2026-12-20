@@ -15,6 +15,7 @@ Guiding rules:
 | v0.2 | Tier-1 | SOC triage agent |
 | v0.3 | Gauntlet | Phishing agent and eval suite with CI |
 | v0.4 | Exposure | Vulnerability and cloud agents |
+| v0.6.0 | Brain | Model that can only raise caution: provider layer, reader, menu hybrid for soc and ir, live-eval harness (see BRAIN.md) |
 | v0.5.1 | Gateway hardening | Provenance handles, do-not-block list, ticket and reason limits, LLM ledger, generative fuzzer (no model yet) |
 | v0.5.0 | Hunter | Threat-intel, detection loop and incident-response agents (built; see HUNTER.md) |
 | v0.4.6 | Safety follow-ups | Kill switch, shared breaker, queue lock, audit context, stale feeds, cloud exceptions, confidence bounds |
@@ -97,6 +98,12 @@ independent eval oracle, keyed audit option. See docs/REVIEW.md and docs/ENTERPR
 - 213 scenarios (98 new), 188 tests, all eval gates pass.
 - **Exit gate:** a refused target makes zero probes; a hijacked assessment planner makes zero out-of-scope probes; with
   the scope check disabled the oracle and red team fail.
+
+## v0.6 Brain  (BUILT; live evaluation still to be run by the owner)
+Built in stages (v0.5.1 hardening, then a1 provider/data protection/reader, b1 hybrid, v0.6.0 live-eval harness).
+What exists, the live-run procedure and every limit: [BRAIN.md](BRAIN.md). The release gate "passes with a real model" is
+**not yet earned**: it needs `llm-eval --provider anthropic` from you and a signed manifest that `verify-manifest` accepts.
+- Not built (deferred): autonomy ladder and any act-alone level, calibrated-confidence curves, model routing, drift canary.
 
 ## v0.5.1 Gateway hardening  (DONE)
 First stage of the revised v0.6 plan (docs/BRAIN_PLAN.md, Revision 2), with no model involved.

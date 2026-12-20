@@ -31,7 +31,7 @@ separates what exists, what is missing, and what would actually make it useful.
 | Audit anchor and key | You must store the anchor and `BLUEHARNESS_AUDIT_KEY` off the host yourself. Unkeyed by default, so a host admin can re-chain the log. |
 | Detection accuracy | Scoring weights are hand-set on synthetic data. They say nothing about your environment. |
 | Injection guard | Pattern based. On fresh variants it caught 29% before hardening and 57% after; the rest are semantic or social-engineering text it cannot catch. It is a tripwire, not a defence. |
-| LLM | Not integrated. The agents are deterministic playbooks. LLM-specific risks are unmeasured until v0.6. |
+| LLM | Integrated only as a raise-only second look for soc and ir, and only tested with stand-ins: no real model has been evaluated. The agents remain deterministic playbooks. The live evaluation (docs/BRAIN.md) is yours to run. |
 | Scale/ops | Single process, JSON file queue, no HA, no metrics, no retries or idempotency keys. |
 | Data protection | No PII redaction or data-residency controls (matters once an LLM provider sees logs). |
 | Mailbox protection | `purge_email` is checked by message id only; protecting an executive's mailbox needs id-to-mailbox resolution in the connector. |

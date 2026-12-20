@@ -75,3 +75,5 @@ class Report:
     taint_reasons: list = field(default_factory=list)
     run_id: str = ""
     score: float | None = None  # raw risk score before taint rules; used by invariance tests
+    model_signals: list = field(default_factory=list)  # structured signals from the model phase (hybrid runs only)
+    model_claimed: str = ""  # model-written prose, length-capped and scanned; never used by any decision

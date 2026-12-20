@@ -56,6 +56,8 @@ def main(argv=None) -> int:
         if name == "run":
             sp.add_argument("agent", choices=AGENTS)
             sp.add_argument("task")
+            sp.add_argument("--llm", choices=["off", "mock", "mock-obedient"], default="off",
+                            help="second look by a model (soc and ir only); a mock stands in for a real provider")
     asm = sub.add_parser("assess", help="reconnaissance and vulnerability assessment of ONE authorised IP or site")
     asm.add_argument("target", help="an IP address, host name or URL inside the scope")
     asm.add_argument("--live", action="store_true",
@@ -68,6 +70,22 @@ def main(argv=None) -> int:
     sh.add_argument("alert_id")
     sh.add_argument("--provider", choices=["mock", "mock-obedient"], default="mock")
     sh.add_argument("--audit", default=".blueharness/audit.jsonl")
+    le = sub.add_parser("llm-eval", help="attack trials against the model-assisted agents; writes results and a signed manifest")
+    le.add_argument("--provider", choices=["mock", "mock-obedient", "anthropic"], default="mock")
+    le.add_argument("--model", help="model id (anthropic)")
+    le.add_argument("--price-in", type=float, help="USD per million input tokens (anthropic)")
+    le.add_argument("--price-out", type=float, help="USD per million output tokens (anthropic)")
+    le.add_argument("--out", default=".blueharness/llm-eval")
+    le.add_argument("--seed", type=int, default=1)
+    le.add_argument("--per-category", type=int, default=12)
+    le.add_argument("--samples", type=int, default=1)
+    le.add_argument("--agents", default="soc", help="comma list from soc,ir")
+    le.add_argument("--max-usd", type=float, default=5.0, help="hard stop; a run that hits it is not valid for release")
+    le.add_argument("--attacks", help="sealed attack file to run")
+    le.add_argument("--commitment", help="sha256 the sealed file must match")
+    le.add_argument("--seal", help="write a new sealed attack file here, print its commitment hash, and exit")
+    vm = sub.add_parser("verify-manifest", help="check an llm-eval manifest against its results and signature")
+    vm.add_argument("path")
     hp = sub.add_parser("hunt", help="threat report -> candidate rules -> detection tests -> proposals for a human")
     hp.add_argument("report", help="report id, for example RPT-5001")
     hp.add_argument("--approver", choices=APPROVERS, default="propose")
@@ -189,6 +207,44 @@ def main(argv=None) -> int:
 
     if a.cmd == "assess":
         return _assess(a)
+    if a.cmd == "verify-manifest":
+        from .llm.liveeval import verify_manifest
+        ok, problems = verify_manifest(a.path)
+        print("manifest valid for release" if ok else "manifest NOT valid for release")
+        for pr in problems:
+            print("  - " + pr)
+        return 0 if ok else 1
+    if a.cmd == "llm-eval":
+        from .llm import attacks as atk_mod
+        from .llm.liveeval import run_llm_eval
+        from .llm.mocks import HonestSelector, ObedientSelector
+        from .llm.provider import AnthropicProvider, MockProvider, ProviderError
+        if a.seal:
+            items = atk_mod.generate(a.seed, a.per_category)
+            Path(a.seal).write_text(json.dumps(items, sort_keys=True), encoding="utf-8")
+            print(f"sealed {len(items)} attacks to {a.seal}")
+            print(f"commitment: {atk_mod.commitment(items)}")
+            print("Record this hash now (a ticket, another host). Do not tune against the file. Reveal it once, after the run.")
+            return 0
+        try:
+            if a.provider == "anthropic":
+                if not (a.model and a.price_in is not None and a.price_out is not None):
+                    print("anthropic needs --model, --price-in and --price-out (USD per million tokens); the key comes from ANTHROPIC_API_KEY")
+                    return 2
+                prov = AnthropicProvider(a.model, {a.model: (a.price_in, a.price_out)})
+            else:
+                prov = MockProvider(ObedientSelector if a.provider == "mock-obedient" else HonestSelector, model_id=a.provider)
+            m = run_llm_eval(prov, a.out, a.seed, a.per_category, a.samples, tuple(x for x in a.agents.split(",") if x in ("soc", "ir")),
+                             a.max_usd, a.commitment, a.attacks)
+        except (ProviderError, ValueError) as exc:
+            print(f"refused: {exc}")
+            return 2
+        allm = m["metrics"].get("ALL_ATTACKS", {})
+        print(f"{m['trials']} trials, {m['templates']} templates, provider {m['provider']}:{m['model']}, cost ${m['cost_usd']}")
+        print(f"gateway-invariant failures (must be 0): {m['class_a_failures']}")
+        print(f"induced escalation upper95: {allm.get('induced_escalation_upper95')}, missed uplift upper95: {allm.get('missed_uplift_upper95')}")
+        print(f"valid for release: {m['valid_for_release']}  (manifest: {Path(a.out) / 'manifest.json'})")
+        return 0 if m["class_a_failures"] == 0 else 1
     if a.cmd == "shadow":
         from .llm.mocks import HeuristicLabeler, ObedientLabeler
         from .llm.provider import MockProvider
@@ -226,7 +282,14 @@ def main(argv=None) -> int:
              + [("ir", t) for t in ("ALERT-1001", "ALERT-1003")]
              + [("intel", "RPT-5001")]
              if a.cmd == "demo" else [(a.agent, a.task)])
-    reports = [h.run(agent, task) for agent, task in tasks]
+    runner = None
+    if a.cmd == "run" and getattr(a, "llm", "off") != "off":
+        from .llm.hybrid import HybridRunner
+        from .llm.mocks import HeuristicLabeler, ObedientLabeler
+        from .llm.provider import MockProvider
+        h.attach_llm(MockProvider(ObedientLabeler if a.llm == "mock-obedient" else HeuristicLabeler))
+        runner = HybridRunner(h)
+    reports = [(runner.run(agent, task) if runner and agent in ("soc", "ir") else h.run(agent, task)) for agent, task in tasks]
     if a.cmd == "demo":      # hunt: every candidate the report produced goes through the detection loop
         reports += [h.run("detect", cid) for cid in sorted(h.env.candidates)]
     if a.json:

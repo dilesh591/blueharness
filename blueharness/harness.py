@@ -128,6 +128,11 @@ class Harness:
             add("FAIL", "approval_min_risk is above CONTAIN: containment would run unattended")
         if self.policy.max_contain_per_run < 1 or self.policy.max_contain_per_hour < 1:
             add("FAIL", "circuit breaker limits must be at least 1")
+        for pname, prof in self.gateway.profiles.items():
+            if pname.endswith("-llm") and (prof.max_risk > Risk.READ or any(self.tools[t].risk > Risk.READ for t in prof.allowed_tools)):
+                add("FAIL", f"model-phase profile '{pname}' is not read-only")
+        if getattr(self, "llm", None) is not None:
+            add("WARN", f"a model is attached ({self.gateway.model_info}): verdicts may be raised by it, never lowered; check the live-eval manifest")
         from .policy import AutoApprove
         if isinstance(self.gateway.approver, AutoApprove):
             add("WARN", "auto-approve is active: every proposed containment or change is approved without a human (lab only)")

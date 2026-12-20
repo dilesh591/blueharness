@@ -73,7 +73,7 @@ Effort: S small, M medium, L large. The version is where the roadmap places it n
   exfiltration URLs. **Partly done in 0.5.1** (ticket severity enum, size limits, per-run cap, bounded `reason`); content scanning arrives with the model in v0.6. (M)
 - Guard false-positive budget. **[started in 0.4.6]** a 16-scenario benign-text corpus and a gated `benign_taint_rate`
   (12.5% today, ceiling 15%). It is small and written by the author: measure on real telemetry before trusting it.
-- Sealed, adaptive attack suite against the real model, never reused after use. (M, v0.6)
+- Sealed, adaptive attack suite against the real model. **Harness built in 0.6.0** (seeded set, commitment hash, clustered bounds, signed manifest); the real-model run and adaptive (search-based) attackers are still to do. (M)
 - New in 0.4.5: network banners, titles and page text from assessment targets are now untrusted inputs; they are
   covered by invariance tests, not only by the guard.
 
@@ -135,8 +135,7 @@ Effort: S small, M medium, L large. The version is where the roadmap places it n
 ## 11. Operations and scale
 - Highly available persistence instead of a JSON queue and lock file; stateless workers; a defined degraded mode. (L, v0.8)
 - Multi-tenancy and data isolation (`tenant_id` everywhere, per-tenant keys). (L, v0.9)
-- LLM data protection: tokenise secrets and personal data before the model, provider and region allow-list, zero
-  retention. (M, v0.6)
+- LLM data protection. **Built in 0.6.0** (synthetic-only enforcement, allow-listed fields, secret removal, per-run tokens, host allow-list); region and zero-retention terms are a vendor contract matter, not code. (done for lab data)
 - Budgets, back-pressure and metrics (denials, taint rate, approval latency, breaker trips, audit lag). (M, v0.9)
 
 ## 12. Integrations and data model

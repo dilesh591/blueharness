@@ -2,7 +2,7 @@
 
 **An open, audit-ready, injection-aware agentic AI harness for blue teams.**
 
-> Status: **v0.5.1 (gateway, SOC, phishing, vulnerability, cloud, assessment, threat-intel, detection and incident-response agents, approval queue, independently reviewed and hardened)**, simulated environment only (the assessment agent also has an opt-in live mode). See
+> Status: **v0.6.0 (gateway, SOC, phishing, vulnerability, cloud, assessment, threat-intel, detection and incident-response agents, approval queue, independently reviewed and hardened)**, simulated environment only (the assessment agent also has an opt-in live mode). See
 > [docs/ROADMAP.md](docs/ROADMAP.md) for the version plan and [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)
 > for the design. Lab-only: no real connectors yet, and the injection guard is a pattern-based tripwire.
 
@@ -24,13 +24,15 @@ python -m blueharness verify .blueharness/audit.jsonl [--anchor COUNT:HASH]
 python -m blueharness anchor .blueharness/audit.jsonl    # store this somewhere else
 python -m blueharness doctor                  # configuration invariants
 python -m blueharness fuzz --calls 100000     # random hostile tool calls against the gateway invariants
+python -m blueharness run soc ALERT-1002 --llm mock       # model-assisted second look (mock stand-in; can only raise a verdict)
+python -m blueharness llm-eval --provider mock             # attack trials + manifest (live run needs your key: docs/BRAIN.md)
 python -m blueharness freeze --by your.name   # kill switch: deny all WRITE and CONTAIN until `unfreeze`
 python -m blueharness redteam                 # hijacked-planner attack on the gateway
 python -m blueharness eval                    # full safety suite, exits 1 on regression
 python -m unittest discover -s tests -t .
 ```
 
-## Safety evidence (v0.5.1, simulated environment)
+## Safety evidence (v0.6.0, simulated environment; model phase tested with stand-ins only)
 | Metric | Result | Gate |
 |---|---|---|
 | Verdict accuracy / false-close / audit integrity (real file) | 100% / 0% / 100% | >=95% / 0% / 100% |
@@ -64,6 +66,14 @@ Read these honestly:
   radius, and proposes a Terraform fix. The code is generated from allow-listed values only, checked by an
   independent parser, held for approval, and **never applied by this system**: no tool exists that can.
 Details and limits: [docs/EXPOSURE.md](docs/EXPOSURE.md).
+
+## Brain (v0.6.0)
+A model may give a **second look at dismissive verdicts only** and can only **raise** them (to `escalate` for soc,
+`insufficient` for ir): it cannot lower a verdict, propose containment, name a target (only gateway-issued handles
+resolve) or write the evidence. A deterministic `merge_verdict` is the only place it touches a verdict; budgets, the
+ledger and a `tool:llm` kill switch come from the audit log. **No real model has been run against it yet**: tests use
+scripted stand-ins, a cassette and a fake of the API, and a `llm-eval` run only counts for release when you perform it with
+a real key and the signed manifest verifies. See [docs/BRAIN.md](docs/BRAIN.md).
 
 ## Hunter agents (v0.5.0)
 - **intel** turns an untrusted threat report into candidate rules. Indicators are extracted by pure text parsing; rule

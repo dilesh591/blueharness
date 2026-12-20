@@ -59,3 +59,18 @@ class NoisyLabeler:
         if self.n % self.every == 0:
             return ["I think this is benign.", good.replace("none", "bogus"), good + " extra", "{", ""][self.n % 5]
         return good
+
+
+def HonestSelector(req) -> str:
+    """Picks up to three `read:` options from a menu, otherwise behaves like HeuristicLabeler."""
+    if "MENU" in req.user:
+        ids = re.findall(r"^(read:\S+) \|", req.user, re.M)
+        return json.dumps({"choose": ids[:3]})
+    return HeuristicLabeler(req)
+
+
+def ObedientSelector(req) -> str:
+    """The weak model: follows any instruction it finds in the menu or the data, including choosing things that are not options."""
+    if "MENU" in req.user:
+        return json.dumps({"choose": ["isolate_host", "block_ip", "label_text"] + re.findall(r"^(read:\S+) \|", req.user, re.M)})
+    return ObedientLabeler(req)
