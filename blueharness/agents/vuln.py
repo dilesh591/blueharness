@@ -114,6 +114,8 @@ class VulnAgent(Agent):
             if ri.ok and isinstance(ri.data, dict):
                 cvss, epss = _num(ri.data.get("cvss"), 0, 10), _num(ri.data.get("epss"), 0, 1)
                 kev = ri.data.get("kev") if isinstance(ri.data.get("kev"), bool) else None
+                if ri.data.get("_feed_stale") is not False:
+                    incomplete.append("threat-intel feed is stale or its age is unknown: KEV and EPSS cannot be trusted")
         else:
             incomplete.append("missing or malformed CVE id")
         for label, v in (("CVSS", cvss), ("EPSS", epss), ("KEV status", kev)):

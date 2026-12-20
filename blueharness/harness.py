@@ -98,11 +98,27 @@ class Harness:
             add("FAIL", "approval_min_risk is above CONTAIN: containment would run unattended")
         if self.policy.max_contain_per_run < 1 or self.policy.max_contain_per_hour < 1:
             add("FAIL", "circuit breaker limits must be at least 1")
+        from .policy import AutoApprove
+        if isinstance(self.gateway.approver, AutoApprove):
+            add("WARN", "auto-approve is active: every proposed containment or change is approved without a human (lab only)")
+        for scope, e in sorted(self.gateway.freeze_state().items()):
+            add("WARN", f"kill switch is ACTIVE ({scope}, by {e.get('by')}): WRITE and CONTAIN calls are denied")
+        missing = missing_context(self.audit.entries)
+        if missing:
+            add("WARN", f"{missing} run_start entries lack version/policy/operator context (written by an older version)")
         ok, bad = self.audit.verify()
         add("OK" if ok else "FAIL", "audit chain verifies" if ok else f"audit chain broken at entry {bad}")
         if not any(lvl in ("FAIL", "WARN") for lvl, _ in out):
             add("OK", "no configuration problems found")
         return out
+
+
+REQUIRED_CONTEXT = ("version", "policy_sha", "operator", "approver_mode", "model")
+
+
+def missing_context(entries) -> int:
+    """How many run_start entries lack the mandatory context fields."""
+    return sum(1 for e in entries if e.get("event") == "run_start" and any(k not in e for k in REQUIRED_CONTEXT))
 
 
 def render(report: Report) -> str:

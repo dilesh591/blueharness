@@ -99,4 +99,6 @@ def add_recon_tools(env, reg):
                 intel = env.vuln_intel.get(row["cve"], {})
                 out.append({"cve": row["cve"], "fixed_in": row["fixed_in"], "cvss": intel.get("cvss"),
                             "kev": intel.get("kev"), "epss": intel.get("epss")})
-        return {"parsed": True, "matches": out}
+        t = env.intel_as_of
+        stale = t is None or (env.clock() - t) / 3600 > 48
+        return {"parsed": True, "matches": out, "feed_stale": stale}

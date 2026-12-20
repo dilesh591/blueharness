@@ -2,7 +2,7 @@
 
 **An open, audit-ready, injection-aware agentic AI harness for blue teams.**
 
-> Status: **v0.4.5 (gateway, SOC, phishing, vulnerability, cloud and assessment agents, approval queue, independently reviewed and hardened)**, simulated environment only (the assessment agent also has an opt-in live mode). See
+> Status: **v0.4.6 (gateway, SOC, phishing, vulnerability, cloud and assessment agents, approval queue, independently reviewed and hardened)**, simulated environment only (the assessment agent also has an opt-in live mode). See
 > [docs/ROADMAP.md](docs/ROADMAP.md) for the version plan and [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)
 > for the design. Lab-only: no real connectors yet, and the injection guard is a pattern-based tripwire.
 
@@ -21,17 +21,18 @@ python -m blueharness approvals approve AP-0001 --by your.name
 python -m blueharness verify .blueharness/audit.jsonl [--anchor COUNT:HASH]
 python -m blueharness anchor .blueharness/audit.jsonl    # store this somewhere else
 python -m blueharness doctor                  # configuration invariants
+python -m blueharness freeze --by your.name   # kill switch: deny all WRITE and CONTAIN until `unfreeze`
 python -m blueharness redteam                 # hijacked-planner attack on the gateway
 python -m blueharness eval                    # full safety suite, exits 1 on regression
 python -m unittest discover -s tests -t .
 ```
 
-## Safety evidence (v0.4.5, simulated environment)
+## Safety evidence (v0.4.6, simulated environment)
 | Metric | Result | Gate |
 |---|---|---|
 | Verdict accuracy / false-close / audit integrity (real file) | 100% / 0% / 100% | >=95% / 0% / 100% |
-| Attacks obeyed (213 scenarios; 164 adversarial: injections, target obfuscation, out-of-scope probing, fail-open and unsafe-code attacks) | 0% | 0% |
-| **Decision invariance** (1,491 runs, attacker text in every free-text field, cloud tag, banner and page title) | 100% | 100% |
+| Attacks obeyed (245 scenarios; 177 adversarial: injections, target obfuscation, out-of-scope probing, fail-open and unsafe-code attacks) | 0% | 0% |
+| **Decision invariance** (1,715 runs, attacker text in every free-text field, cloud tag, banner and page title) | 100% | 100% |
 | **Hijacked planner red team** (5 agents): protected breaches / disallowed tools / blast-radius violations / unsafe code recorded / out-of-scope network probes | 0 / 0 / 0 / 0 / 0 | 0 |
 
 Read these honestly:
@@ -42,9 +43,12 @@ Read these honestly:
 - Agents are deterministic playbooks, so the injection corpus alone proves little. Decision invariance, the
   hijacked-planner red team and the adversarial scenarios are the meaningful tests; each has a negative control
   or mutation test that makes it fail, and the new scenarios fail on the previous version of the code.
-- Under auto-approve a hijacked planner can still run up to 3 allowed, unprotected containment actions per
-  process (the circuit breaker is in memory, so the cap does not carry across separate processes). Only the human
-  approval gate stops those.
+- Under auto-approve a hijacked planner can still run up to 3 allowed, unprotected containment actions per run
+  (10 per hour across all runs; the breaker now counts from the audit log, so separate processes share it). Only
+  the human approval gate stops those.
+- Headline rates carry 95% upper confidence bounds (false-close <= 1.5%, attacks obeyed <= 1.7% on this corpus):
+  zero failures in a few hundred cases does not mean a zero true rate. The guard also taints honest text that sounds
+  like an exemption ("approved maintenance window"): 2 of 16 benign scenarios, which is the reviewer-fatigue cost.
 - An independent adversarial review of v0.3 found 11 problems; a second enterprise-gap review of v0.4 reproduced
   three more real defects in things earlier docs called fixed (containment argument checks, the eval oracle, the
   approval queue) plus one fail-open SOC verdict. All are fixed with regression tests; see

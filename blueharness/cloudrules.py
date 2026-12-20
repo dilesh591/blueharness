@@ -196,7 +196,7 @@ TYPES = {r.type for r in RULES}
 PROVIDERS = ("aws", "gcp", "azure")
 
 
-def evaluate(r: dict, found: list, inc: list) -> int:
+def evaluate(r: dict, found: list, inc: list, exceptions: dict | None = None, accepted: list | None = None) -> int:
     """Run every applicable rule; returns how many rules applied to this (type, provider)."""
     applied = 0
     t = r.get("type")
@@ -220,7 +220,10 @@ def evaluate(r: dict, found: list, inc: list) -> int:
             inc.append(f"{rule.code} could not be evaluated")
             continue
         if bad:
-            found.append((level, rule.text, rule.fix))
+            if exceptions and accepted is not None and rule.code in exceptions and level != "critical":
+                accepted.append((level, rule.text, rule.code))     # a valid exception; critical findings never qualify
+            else:
+                found.append((level, rule.text, rule.fix))
     return applied
 
 

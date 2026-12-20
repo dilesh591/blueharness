@@ -8,6 +8,8 @@ import os
 import time
 from pathlib import Path
 
+from .flock import file_lock
+
 
 def args_sha(args: dict) -> str:
     return hashlib.sha256(json.dumps(args, sort_keys=True, default=str).encode()).hexdigest()[:16]
@@ -32,17 +34,30 @@ class ApprovalQueue:
             tmp.write_text(json.dumps(self.items, indent=2), encoding="utf-8")
             os.replace(tmp, self.path)
 
+    @contextlib.contextmanager
+    def _locked(self):
+        """Serialise read-modify-write across processes; reload inside the lock so no update is lost."""
+        if self.path:
+            with file_lock(self.path):
+                self._load()
+                yield
+        else:
+            yield
+
     def add(self, entry: dict) -> str:
-        self._load()
-        sha = args_sha(entry["args"])
-        for it in self.items:  # idempotent: the same pending proposal is not queued twice
-            if it["status"] == "pending" and it["agent"] == entry["agent"] and it["tool"] == entry["tool"]                     and it["args_sha"] == sha:
-                return it["id"]
-        item = {"id": f"AP-{len(self.items) + 1:04d}", "status": "pending", "created": self.clock(),
-                "args_sha": args_sha(entry["args"]), **entry}
-        self.items.append(item)
-        self._save()
-        return item["id"]
+        with self._locked():
+            sha = args_sha(entry["args"])
+            for it in self.items:  # idempotent: the same pending proposal is not queued twice
+                if (it["status"] == "pending" and it["agent"] == entry["agent"] and it["tool"] == entry["tool"]
+                        and it["args_sha"] == sha):
+                    return it["id"]
+            nxt = 1 + max((int(i["id"].split("-")[1]) for i in self.items if str(i.get("id", "")).startswith("AP-")),
+                          default=0)
+            item = {"id": f"AP-{nxt:04d}", "status": "pending", "created": self.clock(),
+                    "args_sha": sha, **entry}
+            self.items.append(item)
+            self._save()
+            return item["id"]
 
     def get(self, approval_id: str) -> dict:
         self._load()
@@ -56,7 +71,10 @@ class ApprovalQueue:
         return [i for i in self.items if i["status"] == "pending"]
 
     def mark(self, approval_id: str, status: str, by: str, note: str = "") -> dict:
-        it = self.get(approval_id)
-        it.update(status=status, decided_by=by, decided_at=self.clock(), note=note)
-        self._save()
-        return it
+        with self._locked():
+            for it in self.items:
+                if it["id"] == approval_id:
+                    it.update(status=status, decided_by=by, decided_at=self.clock(), note=note)
+                    self._save()
+                    return it
+        raise KeyError(f"approval {approval_id} not found")

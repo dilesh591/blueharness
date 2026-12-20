@@ -27,9 +27,10 @@ class Agent:
         yield  # makes this a generator
 
     def run(self, task) -> Report:
-        ctx = RunContext(run_id=uuid.uuid4().hex[:8], agent=self.name, task=safe_text(task, 200))
+        ctx = RunContext(run_id=uuid.uuid4().hex[:16], agent=self.name, task=safe_text(task, 200))
         audit = self.h.audit
-        audit.append({"event": "run_start", "run": ctx.run_id, "agent": self.name, "task": ctx.task})
+        audit.append({"event": "run_start", "run": ctx.run_id, "agent": self.name, "task": ctx.task,
+                      **self.h.gateway.context()})
         found = scan_text(str(task))  # the task text itself is untrusted input too
         if found:
             ctx.tainted = True
@@ -72,6 +73,7 @@ class Agent:
                         run_id=ctx.run_id, score=out.get("score"))
         audit.append({"event": "run_end", "run": ctx.run_id, "agent": self.name, "verdict": verdict,
                       "confidence": report.confidence, "tainted": ctx.tainted})
+        self.h.gateway.end_run(ctx.run_id)
         return report
 
     def _record_case(self, ctx: RunContext, title: str, body: str):

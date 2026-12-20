@@ -228,6 +228,9 @@ _add_cloud(**{
     "bkt-aws-notls": {"provider": "aws", "type": "bucket", "data_class": "confidential", "public_acl": False,
                       "block_public_access": True, "encrypted": True, "enforce_tls": False, "versioning": True,
                       "access_logging": True},
+    "bkt-aws-legacy": {"provider": "aws", "type": "bucket", "data_class": "internal", "public_acl": False,
+                       "block_public_access": True, "encrypted": True, "enforce_tls": False, "versioning": True,
+                       "access_logging": True},
     "acct-aws-main": {"provider": "aws", "type": "account_settings", "data_class": "internal", "root_mfa": False,
                       "root_access_keys": False, "cloudtrail_multi_region": False, "log_file_validation": True,
                       "ebs_default_encryption": False, "s3_account_public_block": True},
@@ -274,6 +277,14 @@ _add_cloud(**{
     "aks-prod": {"provider": "azure", "type": "kubernetes_cluster", "data_class": "internal", "public_endpoint": False,
                  "rbac_enabled": True, "local_accounts_disabled": False, "audit_logging": True},
 })
+
+
+# Risk exceptions live in the policy store, never in a resource record, so editing a tag or description cannot create one.
+# Each needs an owner, an approver and an expiry, and none can cover a critical finding.
+EXCEPTIONS = [
+    {"resource": "bkt-aws-legacy", "code": "s3_tls", "owner": "data-platform", "approved_by": "ciso",
+     "expires": "2099-12-31T00:00:00Z", "reason": "legacy partner uploads over HTTP until migration"},
+]
 
 
 # ---- v0.5 Assessment: authorized scope, simulated network, service CVE table -----------------------

@@ -165,6 +165,8 @@ class VAAgent(Agent):
             if not res.data["parsed"]:
                 incomplete.append(f"version of {where} could not be parsed")
                 return
+            if res.data.get("feed_stale"):
+                incomplete.append("threat-intel feed is stale or its age is unknown: CVE ranking cannot be trusted")
             for m in res.data["matches"]:
                 score, tier, _ = priority(m.get("cvss"), m.get("epss"), m.get("kev"), True, "high")
                 findings.append((TIER_LEVEL[tier], f"{_tok(product)} {_tok(version)} on {where} is affected by "

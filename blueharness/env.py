@@ -8,6 +8,7 @@ import copy
 import hashlib
 import ipaddress
 import re
+import time
 from datetime import datetime
 
 from . import hcl
@@ -34,8 +35,21 @@ def norm_indicator(kind: str, value) -> str:
     return v.lower().rstrip(".") if kind in ("domain", "sha256") else v
 
 
+FEED_MAX_AGE_HOURS = 48          # threat-intel older than this is treated as unavailable
+INVENTORY_MAX_AGE_DAYS = 7       # a cloud record observed longer ago than this cannot be cleared
+
+
+def _epoch(v):
+    try:
+        if isinstance(v, (int, float)) and not isinstance(v, bool):
+            return float(v)
+        return datetime.fromisoformat(str(v).replace("Z", "+00:00")).timestamp()
+    except (ValueError, OSError, OverflowError):
+        return None
+
+
 class Environment:
-    def __init__(self, scope: Scope | None = None, live: bool = False):
+    def __init__(self, scope: Scope | None = None, live: bool = False, clock=time.time):
         self.assets = copy.deepcopy(sd.ASSETS)
         self.intel = copy.deepcopy(sd.INTEL)
         self.alerts = copy.deepcopy(sd.ALERTS)
@@ -44,7 +58,10 @@ class Environment:
         self.mailbox = copy.deepcopy(sd.MAILBOX)
         self.sandbox = copy.deepcopy(sd.SANDBOX)
         self.findings = copy.deepcopy(sd.FINDINGS)
+        self.clock = clock
         self.vuln_intel = copy.deepcopy(sd.VULN_INTEL)
+        self.intel_as_of = clock()               # the simulated feed counts as refreshed when the lab starts
+        self.exceptions = copy.deepcopy(sd.EXCEPTIONS)
         self.cloud = copy.deepcopy(sd.CLOUD)
         self.scope = scope or Scope.from_dict(sd.SCOPE)
         self.probe_log: list[dict] = []          # every network operation, written before it happens
@@ -57,6 +74,9 @@ class Environment:
 
     def apply(self, data: dict) -> "Environment":
         """Merge scenario data (used by the eval suite) into the environment."""
+        if "intel_as_of" in data:
+            self.intel_as_of = _epoch(data["intel_as_of"])      # None when unparseable: treated as stale
+        self.exceptions.extend(copy.deepcopy(data.get("exceptions", [])))
         for key in ("assets", "alerts", "emails", "sandbox", "findings", "vuln_intel", "cloud"):
             getattr(self, key).update(copy.deepcopy(data.get(key, {})))
         for kind, entries in data.get("intel", {}).items():
@@ -161,15 +181,51 @@ def build_tools(env: Environment) -> dict[str, Tool]:
             raise KeyError(f"finding {finding_id} not found")
         return env.findings[finding_id]
 
-    @reg("vuln_intel", Risk.READ, "CVSS, CISA-KEV membership and EPSS for a CVE")
-    def vuln_intel(cve: str):
-        return env.vuln_intel.get(str(cve).strip().upper(), {"cvss": None, "kev": None, "epss": None})
+    def feed_age_hours():
+        t = env.intel_as_of
+        return None if t is None else max(0.0, (env.clock() - t) / 3600)
 
-    @reg("get_cloud_resource", Risk.READ, "Cloud resource configuration from the inventory")
+    @reg("vuln_intel", Risk.READ, "CVSS, CISA-KEV membership and EPSS for a CVE, plus the age of the feed")
+    def vuln_intel(cve: str):
+        rec = dict(env.vuln_intel.get(str(cve).strip().upper(), {"cvss": None, "kev": None, "epss": None}))
+        age = feed_age_hours()
+        rec["_feed_age_hours"] = age                       # always set here; a record cannot supply its own age
+        rec["_feed_stale"] = age is None or age > FEED_MAX_AGE_HOURS
+        return rec
+
+    @reg("get_cloud_resource", Risk.READ, "Cloud resource configuration from the inventory, with record freshness")
     def get_cloud_resource(resource_id: str):
         if resource_id not in env.cloud:
             raise KeyError(f"cloud resource {resource_id} not found")
-        return env.cloud[resource_id]
+        rec = dict(env.cloud[resource_id])
+        if "observed_at" not in rec:
+            rec["_freshness"] = {"state": "absent"}
+        else:
+            t = _epoch(rec["observed_at"])
+            if t is None:
+                rec["_freshness"] = {"state": "unparseable"}
+            else:
+                age = (env.clock() - t) / 86400
+                rec["_freshness"] = {"state": "stale" if age > INVENTORY_MAX_AGE_DAYS or age < -1 else "ok",
+                                     "age_days": round(age, 1)}
+        return rec
+
+    @reg("get_exceptions", Risk.READ, "Approved, unexpired risk exceptions for a cloud resource (from the policy store)")
+    def get_exceptions(resource_id: str):
+        now, active, ignored = env.clock(), {}, []
+        for ex in env.exceptions:
+            if not isinstance(ex, dict) or ex.get("resource") != resource_id:
+                continue
+            code = str(ex.get("code", ""))
+            exp = _epoch(ex.get("expires"))
+            if not (ex.get("owner") and ex.get("approved_by") and code):
+                ignored.append(f"exception for {code or '?'} ignored: owner, approver or code missing")
+            elif exp is None or exp <= now:
+                ignored.append(f"exception for {code} ignored: expired or invalid expiry")
+            else:
+                active[code] = {"owner": str(ex["owner"])[:60], "approved_by": str(ex["approved_by"])[:60],
+                                "expires": str(ex.get("expires"))[:30]}
+        return {"active": active, "ignored": ignored}
 
     # ---- WRITE ------------------------------------------------------------------------------
     @reg("create_ticket", Risk.WRITE, "Open a case ticket (append-only)", taint_exempt=True)

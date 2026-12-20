@@ -47,7 +47,7 @@ class CloudAgent(Agent):
     name = "cloud"
     profile = AgentProfile(
         name="cloud",
-        allowed_tools=frozenset({"get_cloud_resource", "create_ticket", "propose_change"}),
+        allowed_tools=frozenset({"get_cloud_resource", "get_exceptions", "create_ticket", "propose_change"}),
         max_risk=Risk.WRITE, max_calls=30)
     downgrade = {"compliant": "review"}
 
@@ -237,7 +237,15 @@ class CloudAgent(Agent):
         rid = str(res.get("id") or resource_id)
         rtype = str(res.get("type") or "")
         found: list[tuple] = []
+        accepted: list[tuple] = []
+        ex = None
+        exc_active: dict = {}
         inc: list[str] = []
+        fresh = res.get("_freshness") if isinstance(res.get("_freshness"), dict) else {}
+        if fresh.get("state") == "unparseable":
+            inc.append("inventory observed_at is not a valid time")
+        elif fresh.get("state") == "stale":
+            inc.append(f"inventory record is stale ({fresh.get('age_days')} days old): re-collect before trusting it")
         handler = {"bucket": self._bucket, "iam_policy": self._iam, "security_group": self._sg,
                    "database": self._db}.get(rtype)
         prov = str(res.get("provider") or "").lower()
@@ -248,7 +256,11 @@ class CloudAgent(Agent):
         else:
             if handler:
                 handler(res, found, inc)
-            applied = cloudrules.evaluate(res, found, inc)
+            ex = yield ToolCall("get_exceptions", {"resource_id": rid}, "approved risk exceptions")
+            exc_active = ex.data["active"] if ex.ok and isinstance(ex.data, dict) else {}
+            if not ex.ok:
+                inc.append("exception store unavailable")
+            applied = cloudrules.evaluate(res, found, inc, exc_active, accepted)
             if handler is None and applied == 0:
                 inc.append(f"no checks exist for {rtype[:30]} on provider '{prov[:20] or 'unknown'}'")
 
@@ -261,6 +273,10 @@ class CloudAgent(Agent):
                     f"data class {str(res.get('data_class') or 'unknown')[:20]}",
                     f"Blast radius: {n} dependent resources -> {blast}" + ("" if n else " (or unknown)")]
         evidence += [f"[{lvl.upper()}] {txt}" for lvl, txt, _ in found]
+        if ex is not None and ex.ok and isinstance(ex.data, dict):
+            evidence += [f"[ACCEPTED RISK, owner {exc_active[c]['owner']}, approved by {exc_active[c]['approved_by']}, "
+                         f"until {exc_active[c]['expires']}] {txt}" for _, txt, c in accepted]
+            evidence += [f"[NOTE] {m}" for m in ex.data.get("ignored", [])[:5]]
 
         top = max((LEVELS.index(lvl) for lvl, _, _ in found), default=0)
         score = 0.0

@@ -15,6 +15,7 @@ Guiding rules:
 | v0.2 | Tier-1 | SOC triage agent |
 | v0.3 | Gauntlet | Phishing agent and eval suite with CI |
 | v0.4 | Exposure | Vulnerability and cloud agents |
+| v0.4.6 | Safety follow-ups | Kill switch, shared breaker, queue lock, audit context, stale feeds, cloud exceptions, confidence bounds |
 | v0.4.5 | Assessment | Authorised IP/site recon and vulnerability assessment, AWS/GCP/Azure cloud rules, gap review |
 | v0.5 | Hunter | IR copilot, threat intel, detection engineering loop |
 | v0.6 | Brain | LLM planner, autonomy ladder, calibrated confidence |
@@ -66,6 +67,19 @@ independent eval oracle, keyed audit option. See docs/REVIEW.md and docs/ENTERPR
 - Cloud agent: detect public buckets, wildcard IAM, open security groups, public databases; blast-radius estimate; generated least-privilege Terraform fix, proposal only, never applied.
 - **Exit gate:** correct ranking on fixtures; generated Terraform parses and is reviewed by a human-only apply path.
 - **Delivered as:** `vuln` and `cloud` agents, `propose_change` tool (validated before approval, never applied), `hcl.py` safe generator and checker, argument validation in the gateway, 64 new scenarios, rogue posture planners in the red team. See docs/EXPOSURE.md.
+
+## v0.4.6 Safety follow-ups  (DONE)
+**Goal:** close the small, high-value gaps from the enterprise review before building more agents.
+- Kill switch (`freeze`/`unfreeze`) recorded in the audit log; the circuit breaker is counted from the audit log so
+  processes share it; queue file locking; 16-hex run ids; per-run state eviction.
+- Audit `run_start` carries version, policy hash, operator, approver mode, model; `verify --require-context`.
+- `doctor` and the CLI warn on auto-approve and on an active freeze.
+- Stale threat-intel feed is incomplete evidence; cloud inventory freshness; risk exceptions (policy store, owner,
+  approver, expiry, never critical).
+- Eval: 95% upper confidence bounds gated, a benign-text corpus with a gated taint rate, 32 new scenarios (245 total),
+  mutation tests for the new checks. `SECURITY.md`.
+- **Not done, on purpose:** authenticated approvers, evidence store, CMDB sync, signed policy and queue, LLM data
+  protection. They need design work or connectors and stay in docs/GAPS.md.
 
 ## v0.4.5 Assessment  (DONE)
 **Goal:** assess a given IP or site, widen cloud coverage, and say what the system still lacks.

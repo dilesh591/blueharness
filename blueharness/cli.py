@@ -71,9 +71,20 @@ def main(argv=None) -> int:
     v = sub.add_parser("verify", help="verify an audit log hash chain")
     v.add_argument("path")
     v.add_argument("--anchor", help="count:head_hash saved earlier; also detects a truncated tail")
+    v.add_argument("--require-context", action="store_true",
+                   help="also fail if any run_start entry lacks version, policy hash, operator or approver mode")
     an = sub.add_parser("anchor", help="print the audit anchor to store somewhere else (another host, a ticket)")
     an.add_argument("path")
     sub.add_parser("redteam", help="run the compromised-planner red team")
+    for name in ("freeze", "unfreeze"):
+        fp = sub.add_parser(name, help="kill switch: deny all WRITE and CONTAIN calls" if name == "freeze"
+                            else "lift a kill-switch freeze")
+        fp.add_argument("--by", required=True, help="your name or id")
+        fp.add_argument("--scope", default="all" if name == "freeze" else "all",
+                        help="all | agent:<name> | tool:<name> (unfreeze also accepts 'everything')")
+        fp.add_argument("--audit", default=".blueharness/audit.jsonl")
+        if name == "freeze":
+            fp.add_argument("--reason", default="")
     for name in ("doctor", "approvals"):
         sp = sub.add_parser(name)
         sp.add_argument("--audit", default=".blueharness/audit.jsonl")
@@ -89,6 +100,13 @@ def main(argv=None) -> int:
     if a.cmd == "verify":
         ok, bad = AuditLog.verify_file(a.path, a.anchor)
         print("audit chain OK" if ok else f"audit chain BROKEN at entry {bad}")
+        if ok:
+            from .harness import missing_context
+            n = missing_context(AuditLog(a.path).entries)
+            if n:
+                print(f"{n} run_start entries lack the mandatory context fields")
+                if a.require_context:
+                    return 1
         return 0 if ok else 1
     if a.cmd == "anchor":
         print(AuditLog(a.path).anchor())
@@ -100,6 +118,17 @@ def main(argv=None) -> int:
         return 0 if not (res["redteam_protected_breaches"] or res["redteam_disallowed_executions"]
                          or res["redteam_blast_radius_violations"] or res["redteam_unsafe_changes"]
                          or res["redteam_out_of_scope_probes"]) else 1
+    if a.cmd in ("freeze", "unfreeze"):
+        h = Harness(approver=DenyAll(), audit_path=a.audit)
+        try:
+            e = h.gateway.freeze(a.by, a.scope, a.reason) if a.cmd == "freeze" else h.gateway.unfreeze(a.by, a.scope)
+        except ValueError as exc:
+            print(f"refused: {exc}")
+            return 2
+        print(f"{a.cmd}: scope {a.scope} recorded at audit entry {e['seq']}")
+        active = h.gateway.freeze_state()
+        print("active freezes: " + (", ".join(sorted(active)) or "none"))
+        return 0
     if a.cmd == "doctor":
         results = Harness(audit_path=a.audit).doctor()
         for lvl, msg in results:
@@ -143,6 +172,8 @@ def main(argv=None) -> int:
     if a.cmd == "assess":
         return _assess(a)
 
+    if a.approver == "auto":
+        print("WARNING: --approver auto approves every containment and change without a human. Lab use only.", file=sys.stderr)
     h = Harness(approver=APPROVERS[a.approver](), audit_path=a.audit)
     tasks = ([("soc", t) for t in ("ALERT-1001", "ALERT-1002", "ALERT-1003", "ALERT-1004")]
              + [("phishing", t) for t in ("EML-2001", "EML-2002", "EML-2003")]

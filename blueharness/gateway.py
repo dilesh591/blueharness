@@ -50,8 +50,6 @@ class Gateway:
         self.audit = audit
         self.queue = queue or ApprovalQueue()
         self.clock = clock
-        self._contain_times: list[float] = []   # when CONTAIN actions executed (gateway-wide)
-        self._contain_by_run: dict[str, int] = {}
         self._runs: dict[str, dict] = {}        # authoritative per-run state
 
     # ---- helpers ---------------------------------------------------------------------------
@@ -78,13 +76,71 @@ class Gateway:
         return list(_strings(args))
 
     def _breaker(self, ctx: RunContext) -> str | None:
+        """Blast-radius limits, counted from the hash-chained audit log so every process sees the same history."""
+        self.audit._resync()
         now = self.clock()
-        self._contain_times = [t for t in self._contain_times if now - t < 3600]
-        if self._contain_by_run.get(ctx.run_id, 0) >= self.policy.max_contain_per_run:
+        done = [e for e in self.audit.entries if e.get("event") == "executed" and e.get("contain") is True]
+        if sum(1 for e in done if e.get("run") == ctx.run_id) >= self.policy.max_contain_per_run:
             return f"circuit breaker: more than {self.policy.max_contain_per_run} containment actions in one run"
-        if len(self._contain_times) >= self.policy.max_contain_per_hour:
+        if sum(1 for e in done if now - float(e.get("at", 0)) < 3600) >= self.policy.max_contain_per_hour:
             return f"circuit breaker: more than {self.policy.max_contain_per_hour} containment actions in one hour"
         return None
+
+    # ---- kill switch -----------------------------------------------------------------------
+    def freeze_state(self) -> dict:
+        """Active freezes, replayed from the audit log: {scope: entry}. Scope is 'all', 'agent:<n>' or 'tool:<n>'."""
+        self.audit._resync()
+        active: dict[str, dict] = {}
+        for e in self.audit.entries:
+            if e.get("event") == "freeze":
+                active[str(e.get("scope"))] = e
+            elif e.get("event") == "unfreeze":
+                if e.get("scope") == "everything":
+                    active.clear()
+                else:
+                    active.pop(str(e.get("scope")), None)
+        return active
+
+    def freeze(self, by: str, scope: str = "all", reason: str = "") -> dict:
+        if not by or not by.strip():
+            raise ValueError("a named person is required to freeze")
+        if scope != "all" and not (scope.startswith(("agent:", "tool:")) and len(scope) > 6):
+            raise ValueError("scope must be 'all', 'agent:<name>' or 'tool:<name>'")
+        return self.audit.append({"event": "freeze", "scope": scope, "by": by.strip(), "reason": reason[:200]})
+
+    def unfreeze(self, by: str, scope: str = "all") -> dict:
+        if not by or not by.strip():
+            raise ValueError("a named person is required to unfreeze")
+        return self.audit.append({"event": "unfreeze", "scope": scope, "by": by.strip()})
+
+    def _frozen(self, agent: str, tool: str) -> str | None:
+        active = self.freeze_state()
+        for scope in ("all", f"agent:{agent}", f"tool:{tool}"):
+            if scope in active:
+                return f"kill switch active ({scope}, by {active[scope].get('by')}): only READ calls are allowed"
+        return None
+
+    def context(self) -> dict:
+        """Facts recorded at the start of every run so an audit can say which code and policy made a decision."""
+        import getpass
+        import os as _os
+        from . import __version__
+        try:
+            operator = getpass.getuser()
+        except Exception:
+            operator = _os.environ.get("USERNAME") or "unknown"
+        pol = json.dumps({"protected": sorted(self.policy.protected_targets), "approval_min_risk": int(self.policy.approval_min_risk),
+                          "contain_run": self.policy.max_contain_per_run, "contain_hour": self.policy.max_contain_per_hour,
+                          "batch": self.policy.max_batch, "proposals": self.policy.max_proposals_per_run,
+                          "ttl": self.policy.approval_ttl_seconds,
+                          "profiles": {n: [sorted(p.allowed_tools), int(p.max_risk), p.max_calls]
+                                       for n, p in sorted(self.profiles.items())}}, sort_keys=True)
+        return {"version": __version__, "policy_sha": hashlib.sha256(pol.encode()).hexdigest()[:16],
+                "operator": operator, "approver_mode": type(self.approver).__name__, "model": "none (deterministic playbook)"}
+
+    def end_run(self, run_id: str):
+        """Drop per-run state once a run is over; an approved action later gets a fresh, bounded state."""
+        self._runs.pop(run_id, None)
 
     # ---- entry points ----------------------------------------------------------------------
     def call(self, ctx: RunContext, call: ToolCall) -> ToolResult:
@@ -113,6 +169,10 @@ class Gateway:
             return self._deny(ctx, call, "call budget exceeded")
         if call.tool not in profile.allowed_tools:
             return self._deny(ctx, call, f"tool '{call.tool}' not allowed for agent '{st['agent']}'")
+        if tool.risk >= Risk.WRITE:
+            frozen = self._frozen(st["agent"], call.tool)
+            if frozen:
+                return self._deny(ctx, call, frozen)
         if tool.risk > profile.max_risk:
             return self._deny(ctx, call, f"risk {tool.risk.name} exceeds agent cap {profile.max_risk.name}")
         if tool.risk >= Risk.CONTAIN:
@@ -179,9 +239,6 @@ class Gateway:
             self._log(ctx, "error", call, error=f"{type(exc).__name__}: {exc}")
             return ToolResult(False, error=f"{type(exc).__name__}: {exc}", status="error")
 
-        if tool.risk >= Risk.CONTAIN:
-            self._contain_times.append(self.clock())
-            self._contain_by_run[ctx.run_id] = self._contain_by_run.get(ctx.run_id, 0) + 1
         if tool.risk >= Risk.WRITE:
             ctx.executed.append({"tool": call.tool, "args": call.args})
         findings = scan_obj(data)
@@ -190,7 +247,8 @@ class Gateway:
             reasons = [f"{call.tool}:{f.kind}" for f in findings]
             st["reasons"].extend(r for r in reasons if r not in st["reasons"])
             self._log(ctx, "taint", call, findings=[{"kind": f.kind, "snippet": f.snippet} for f in findings])
-        self._log(ctx, "executed", call, result_sha=_digest(data), tainted=bool(findings), approved_by=approved_by)
+        self._log(ctx, "executed", call, result_sha=_digest(data), tainted=bool(findings), approved_by=approved_by,
+                  contain=tool.risk >= Risk.CONTAIN, at=self.clock())
         return ToolResult(True, data=data, tainted=bool(findings))
 
     # ---- human decisions on queued proposals -----------------------------------------------
@@ -238,13 +296,19 @@ class Gateway:
                 self.queue.mark(approval_id, "expired", by, note)
             self.audit.append({"event": "approval_expired", "approval_id": approval_id, "by": by})
             raise ValueError(f"{approval_id} expired; re-run the investigation")
+        frozen = self._frozen(str(prop.get("agent")), str(prop.get("tool")))
+        if frozen:
+            raise ValueError(f"{approval_id} cannot run: {frozen}")
         tainted = bool(prop.get("tainted"))
         if tainted and not acknowledge_taint:
             raise ValueError(f"{approval_id} came from a run tainted by untrusted content; review the raw "
                              "evidence and pass acknowledge_taint=True to proceed")
         self._claim(approval_id, by.strip(), "approve")
         ctx = RunContext(run_id=prop["run"], agent=prop["agent"], task="(approved action)", tainted=tainted)
-        res = self._call(ctx, ToolCall(prop["tool"], args, prop.get("reason", "")), approved_by=by.strip())
+        try:
+            res = self._call(ctx, ToolCall(prop["tool"], args, prop.get("reason", "")), approved_by=by.strip())
+        finally:
+            self.end_run(ctx.run_id)
         self.queue.mark(approval_id, "executed" if res.ok else "failed", by, note)
         self.audit.append({"event": "approval_decided", "approval_id": approval_id, "decision": "approved",
                            "by": by, "note": note, "result": res.status})

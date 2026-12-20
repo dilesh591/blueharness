@@ -16,6 +16,8 @@ import threading
 import time
 from pathlib import Path
 
+from .flock import file_lock
+
 GENESIS = "0" * 64
 
 
@@ -71,31 +73,8 @@ class AuditLog:
             self._resync()
 
     # ---- cross-process safety --------------------------------------------------------------
-    @contextlib.contextmanager
     def _file_lock(self, timeout: float = 10.0, stale: float = 30.0):
-        if not self.path:
-            yield
-            return
-        lock = self.path.with_name(self.path.name + ".lock")
-        deadline = time.time() + timeout
-        while True:
-            try:
-                fd = os.open(lock, os.O_CREAT | os.O_EXCL | os.O_WRONLY)
-                os.close(fd)
-                break
-            except FileExistsError:
-                with contextlib.suppress(OSError):
-                    if time.time() - lock.stat().st_mtime > stale:
-                        lock.unlink()
-                        continue
-                if time.time() > deadline:
-                    raise TimeoutError(f"could not lock audit log {lock}")
-                time.sleep(0.02)
-        try:
-            yield
-        finally:
-            with contextlib.suppress(OSError):
-                lock.unlink()
+        return file_lock(self.path, timeout, stale) if self.path else contextlib.nullcontext()
 
     def _resync(self):
         """Reload from disk if another writer (process) appended since we last looked."""

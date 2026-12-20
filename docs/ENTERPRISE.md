@@ -9,14 +9,16 @@ separates what exists, what is missing, and what would actually make it useful.
 ## What is real today
 - A single gateway that every tool call must pass: allowlists, risk tiers, protected assets (with alias,
   case and Unicode normalisation), argument validation on every containment tool (single canonical address only; no
-  ranges or wildcards), approval gate, batch limits, per-tool per-run limits, a circuit breaker, proposal-flood cap.
-  **The circuit breaker and run state are in process memory**, so the caps hold within one run, not across separate
-  `approvals approve` invocations.
+  ranges or wildcards), approval gate, batch limits, per-tool per-run limits, a circuit breaker, proposal-flood cap. The circuit breaker
+  is counted from the hash-chained audit log, so separate processes share it (it still trusts that log's integrity).
+- A **kill switch** (`freeze` / `unfreeze`, recorded in the audit log, global or per agent or per tool): WRITE and
+  CONTAIN calls are denied and pending approvals cannot run until lifted. Anyone with shell access to the audit file
+  can lift it; protect that with the audit key and OS permissions, and treat it as a drill-tested control, not a lock.
 - Taint tracking: untrusted content that looks like an injection blocks auto-close and gates write actions.
 - A hash-chained audit log with file locking, crash detection and external **anchors** for truncation.
-- A persistent approval queue: named approver, expiry, explicit acknowledgement for tainted runs. Taint, tool, arguments
+- A persistent approval queue: named approver, expiry, explicit acknowledgement for tainted runs. The queue file is locked for read-modify-write. Taint, tool, arguments
   and proposal time are read from the hash-chained audit entry, not the queue file, and the first approval claim in the
-  audit log wins. The queue file itself is not locked or signed, and one-time use is not atomic across processes.
+  audit log wins. The queue file is not signed, and one-time use rests on the audit log's first-claim rule, not a transaction.
 - An eval suite that does not rely on detection: decision invariance and a compromised-planner red team,
   each with a negative control that proves the check can fail.
 
@@ -37,7 +39,7 @@ separates what exists, what is missing, and what would actually make it useful.
 | Vulnerability inputs | KEV and EPSS are static sample data; a real feed needs daily refresh and a stale-data alarm. The scanner is trusted for finding-to-host mapping. Weights were set by hand on five fixtures, so tier boundaries are untested against your history. |
 | Cloud inputs | `data_class` and `dependents` come from an inventory field you must keep accurate; blast radius is a count, not an attack-path graph. Resources are assessed one at a time, so a risky combination across resources (a world-open group attached to a database) is not yet detected. |
 | Terraform | `hcl.check` validates a subset of the language, not `terraform validate`. Generated code is a starting point for a reviewer: it does not know your module layout, state, or import needs, and a security-group fix can lock admins out if applied unreviewed. |
-| Approval mode | `--approver auto` is a normal CLI option and `doctor` does not warn about it. It is for the lab. |
+| Approval mode | `--approver auto` is a normal CLI option. `doctor` and the CLI now warn when it is active, but nothing forbids it. It is for the lab. |
 | Assessment scope | The scope file is attested by whoever writes it. Nothing verifies that the named owner approved, or that you own the target. Live mode has been tested only against a local server, never the internet. |
 | Assessment accuracy | Version matching reads banners, which can be spoofed either way, against a four-product sample CVE table. It maps attack surface; it is not a penetration test. |
 | Cloud coverage | About 60 table rules across AWS, GCP and Azure on a normalised inventory you maintain; no live cloud connector. A subset of the CIS areas, not CIS compliance. See [CLOUD_COVERAGE.md](CLOUD_COVERAGE.md). |

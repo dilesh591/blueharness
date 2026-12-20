@@ -3,7 +3,7 @@
 Produced by an independent read-only reviewer agent asked: "what is left out of each section, and what would make this
 more useful at enterprise level?". It ran probes against the code to check some claims. Items marked **[reproduced]**
 were demonstrated as real bugs; I re-ran each one myself before acting. Items marked **[fixed in 0.4.5]** were
-fixed in this release and have regression tests. Everything else is a **suggestion, not a commitment**.
+fixed in that release and have regression tests. 0.4.6 followed up with the small items the reviewer ranked highest. Everything else is a **suggestion, not a commitment**.
 Effort: S small, M medium, L large. The version is where the roadmap places it now.
 
 ## Top 10, in the order the reviewer would do them
@@ -31,9 +31,9 @@ Effort: S small, M medium, L large. The version is where the roadmap places it n
 - "Tamper check against the audit log" and "one-time use" for approvals were only partly true before 0.4.5 (above).
   One-time use is still not atomic across processes.
 - "0 protected breaches" was measured by an oracle that could not see ranges or wildcards. It now can.
-- The circuit breaker ("up to 3 unprotected containment actions") is **per process**: its counters are in memory, so
-  each `approvals approve` invocation starts fresh. The cap holds within one run, not across runs.
-- `--approver auto` is an ordinary CLI option and `doctor` does not warn about it; "containment approval cannot be
+- The circuit breaker ("up to 3 unprotected containment actions") was **per process** until 0.4.6: its counters were in
+  memory, so each `approvals approve` invocation started fresh. **[fixed in 0.4.6]** it now counts from the audit log.
+- `--approver auto` is an ordinary CLI option; `doctor` and the CLI warn about it since 0.4.6, but nothing forbids it; "containment approval cannot be
   configured away" is true only of the policy setting.
 - `ARCHITECTURE.md` drew a router, IR and intel agents, a "brain" and a GRC layer that do not exist yet. It now says
   which parts exist.
@@ -41,8 +41,8 @@ Effort: S small, M medium, L large. The version is where the roadmap places it n
   manual, and the key is optional.
 
 ## 1. Gateway and policy
-- Persist and share gateway state (breaker counters, run table). `run_id` is 8 hex characters, so collisions become
-  plausible around tens of thousands of runs, and the run table is never evicted. (S/M, v0.5-0.6)
+- Persist and share gateway state. **[fixed in 0.4.6]** the breaker is derived from the audit log, `run_id` is 16 hex
+  characters and per-run state is evicted when the run ends. Still in memory: nothing else of note. (done)
 - Versioned, signed, scoped policy: policy hash in every audit entry, dual-control changes, per-environment scoping,
   change-freeze windows. (M, v0.8)
 - Reversibility contract: every CONTAIN tool declares an inverse and an expiry; `purge_email` is a hard delete today.
@@ -55,12 +55,13 @@ Effort: S small, M medium, L large. The version is where the roadmap places it n
   roles, delegation, break-glass. (L, v0.8)
 - Approval context pack: linked evidence, score, blast radius, rollback plan, SLA and escalation, reviewer load budget.
   (M, v0.9)
-- Lock, sign and transact the queue. (S/M, next)
+- Lock, sign and transact the queue. **Locking [fixed in 0.4.6]**; signing and a real transaction remain. (M)
 
 ## 3. Audit and evidence
 - Content-addressed encrypted evidence store, so the system can show what the agent saw, not just a hash. (M, v0.7)
 - Off-host sink, scheduled anchors, key required in a production profile. (S/M, v0.7)
-- Mandatory context fields: operator identity, code version, policy hash, model and prompt hash. (S, v0.5)
+- Mandatory context fields. **[fixed in 0.4.6]** `run_start` records code version, policy hash, operator, approver
+  mode and model; `verify --require-context` fails on logs without them. Prompt hash arrives with the LLM planner.
 - Privacy versus immutability: tokenise or crypto-shred personal data, retention and legal hold, chained segment
   rotation. (M, v0.7)
 
@@ -69,7 +70,8 @@ Effort: S small, M medium, L large. The version is where the roadmap places it n
   just per run. (M, v0.6)
 - Egress control on free-text arguments (ticket bodies, notices, change content): scan for secrets, personal data and
   exfiltration URLs. (M, v0.6)
-- Guard false-positive budget on real telemetry, as a gated metric (taint rate). (S, v0.5)
+- Guard false-positive budget. **[started in 0.4.6]** a 16-scenario benign-text corpus and a gated `benign_taint_rate`
+  (12.5% today, ceiling 15%). It is small and written by the author: measure on real telemetry before trusting it.
 - Sealed, adaptive attack suite against the real model, never reused after use. (M, v0.6)
 - New in 0.4.5: network banners, titles and page text from assessment targets are now untrusted inputs; they are
   covered by invariance tests, not only by the guard.
@@ -94,15 +96,17 @@ Effort: S small, M medium, L large. The version is where the roadmap places it n
   clock. (M, v0.7)
 - Exceptions and compensating controls with approver and expiry; virtual patches and reachability. (M, v0.7)
 - Closed loop: rescan verification, SLA-breach escalation, CMDB owner resolution, change calendar. (M, v0.7)
-- Stale-feed guard: intel older than 48 hours is incomplete; add public-exploit and ransomware-use signals; calibrate
-  weights on your own history. (S, v0.6)
+- Stale-feed guard. **[fixed in 0.4.6]** intel older than 48 hours, or of unknown age, is incomplete (vuln and
+  assessment agents). Still open: public-exploit and ransomware-use signals; weights calibrated on your history. (M)
 
 ## 8. Cloud agent
-- Exception registry with signed owners and expiries, because tags correctly cannot lower severity but an
-  intentionally public bucket should not be flagged forever. (S/M, v0.7)
+- Exception registry. **[fixed in 0.4.6, unsigned]** exceptions come from the policy store (never from a resource
+  record, tag or description), need owner, approver and expiry, cover one named finding, and can never accept a
+  critical finding. Still open: signing, a real policy store, review workflow. (M)
 - Cross-resource attack paths (a world-open group attached to a database, a role assumable by a public principal).
   (L, v0.8)
-- Inventory trust: freshness, provenance and organisation hierarchy; a stale inventory means review. (M, v0.8)
+- Inventory trust. **Freshness [fixed in 0.4.6]**: a record with an old, future or unreadable `observed_at` is `review`.
+  Records with no `observed_at` are still accepted, which is the weak spot. Provenance and hierarchy remain. (M, v0.8)
 - IaC-aware remediation: module and repository resolution, plan output in the pull request, per-dialect checkers (the
   generator is still Terraform-only), and preventive guardrails such as SCPs and organisation policies. (L, v0.8)
 - Coverage gaps from the AWS/GCP/Azure research are listed in [CLOUD_COVERAGE.md](CLOUD_COVERAGE.md).
@@ -118,8 +122,8 @@ Effort: S small, M medium, L large. The version is where the roadmap places it n
   left out on purpose because auto-expansion is how scanners hit systems nobody authorised. (M)
 
 ## 10. Evaluation and assurance
-- Statistical bounds: gate on an upper confidence bound (for example Clopper-Pearson) instead of a point estimate on a
-  few dozen threats, and fail when the sample is too small for the claimed bound. (S, v0.5)
+- Statistical bounds. **[fixed in 0.4.6]** Clopper-Pearson 95% upper bounds are reported and gated for false-close and
+  attacks-obeyed. A corpus too small to support a 5% bound fails the gate.
 - Independent labels and a sealed hold-out from sanitised real incidents; the held-out folders are consumed and are not
   run in CI. (M, v0.6 to v1.0)
 - An automated mutation runner as a CI table: "switch off X, expect the eval to FAIL". Several mutation tests exist;
@@ -141,10 +145,10 @@ Effort: S small, M medium, L large. The version is where the roadmap places it n
 - SIEM query safety: cost and time budgets, per-agent read scope, pagination. (S/M, v0.8)
 
 ## 13. Governance and people
-- Kill switch: a signed global, per-agent or per-tool freeze that also revokes pending approvals; drilled on a timer.
-  (S, v0.5)
+- Kill switch. **[fixed in 0.4.6, unsigned]** global, per-agent or per-tool freeze recorded in the audit log; pending
+  approvals cannot run while frozen. Still open: signing, a timed drill, revoking rather than blocking approvals. (S)
 - Agent change management: a release manifest holding the eval report hash, with CI failing when agents or policy
   change without one; named owners for policy, behaviour, approvers and model risk. (M, v0.7)
 - Harness incident handling: `incident rollback --run <id>` driven by the audit log and inverses, notification duties,
   a post-incident template. (M, v0.9)
-- `SECURITY.md` and a disclosure policy. (S, v0.5)
+- `SECURITY.md` and a disclosure policy. **[fixed in 0.4.6]**
