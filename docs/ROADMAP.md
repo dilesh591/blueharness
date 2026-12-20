@@ -116,6 +116,7 @@ limits: [HUNTER.md](HUNTER.md).
 - **Pulled forward from the gap review (docs/GAPS.md):** kill switch, mandatory audit context fields, a taint-rate metric on benign telemetry, statistical bounds on headline metrics, multi-alert correlation, `SECURITY.md`.
 
 ## v0.6 Brain
+Working plan with work packages, gates, risks and open decisions: [BRAIN_PLAN.md](BRAIN_PLAN.md).
 **Goal:** real LLM-driven agency, safely.
 - Provider interface (Claude first; others pluggable); offline mock retained for tests.
 - **Planner/executor split:** the LLM that reads untrusted text has no tools; a separate planner chooses actions from structured fields only.
