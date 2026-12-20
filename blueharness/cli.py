@@ -13,6 +13,40 @@ from .policy import AutoApprove, DenyAll, PromptApprover, ProposeOnly
 APPROVERS = {"propose": ProposeOnly, "deny": DenyAll, "auto": AutoApprove, "prompt": PromptApprover}
 
 
+PROVIDER_CHOICES = ["mock", "mock-obedient", "anthropic", "openai-compat"]
+
+
+def _add_provider_args(sp):
+    sp.add_argument("--model", help="model id (anthropic, openai-compat), for example qwen2.5:7b on Ollama")
+    sp.add_argument("--price-in", type=float, help="USD per million input tokens (needed for remote hosts; local servers default to 0)")
+    sp.add_argument("--price-out", type=float, help="USD per million output tokens")
+    sp.add_argument("--base-url", help="openai-compat endpoint, for example http://localhost:11434/v1 (Ollama)")
+    sp.add_argument("--allow-host", action="append", default=[], help="a non-local host you accept sending data to (repeatable)")
+    sp.add_argument("--key-env", help="environment variable holding the API key (openai-compat; never pass keys on the command line)")
+    sp.add_argument("--json-mode", action="store_true", help="ask the server for JSON output (supported by Ollama, vLLM, OpenAI)")
+    sp.add_argument("--timeout", type=float, default=None, help="seconds per model call (local default 180)")
+
+
+def _build_provider(kind: str, a):
+    """Build a provider from CLI options. Raises ProviderError or ValueError with a plain message."""
+    from .llm.mocks import HeuristicLabeler, HonestSelector, ObedientSelector
+    from .llm.provider import AnthropicProvider, MockProvider, OpenAICompatProvider, ProviderError
+    if kind in ("mock", "mock-obedient"):
+        return MockProvider(ObedientSelector if kind == "mock-obedient" else HonestSelector, model_id=kind)
+    if kind == "anthropic":
+        if not (a.model and a.price_in is not None and a.price_out is not None):
+            raise ValueError("anthropic needs --model, --price-in and --price-out (USD per million tokens); the key comes from ANTHROPIC_API_KEY")
+        return AnthropicProvider(a.model, {a.model: (a.price_in, a.price_out)})
+    if kind == "openai-compat":
+        if not (a.model and a.base_url):
+            raise ValueError("openai-compat needs --model and --base-url (Ollama: http://localhost:11434/v1)")
+        if (a.price_in is None) != (a.price_out is None):
+            raise ValueError("give both --price-in and --price-out, or neither (local servers)")
+        price = (a.price_in, a.price_out) if a.price_in is not None else None
+        return OpenAICompatProvider(a.model, a.base_url, a.allow_host, a.key_env, price, a.timeout, json_mode=a.json_mode)
+    raise ValueError(f"unknown provider {kind}")
+
+
 def _assess(a) -> int:
     from .env import Environment
     from .scope import Scope, ScopeError
@@ -56,8 +90,9 @@ def main(argv=None) -> int:
         if name == "run":
             sp.add_argument("agent", choices=AGENTS)
             sp.add_argument("task")
-            sp.add_argument("--llm", choices=["off", "mock", "mock-obedient"], default="off",
-                            help="second look by a model (soc and ir only); a mock stands in for a real provider")
+            sp.add_argument("--llm", choices=["off"] + PROVIDER_CHOICES, default="off",
+                            help="second look by a model (soc and ir only); mock stands in for a real provider")
+            _add_provider_args(sp)
     asm = sub.add_parser("assess", help="reconnaissance and vulnerability assessment of ONE authorised IP or site")
     asm.add_argument("target", help="an IP address, host name or URL inside the scope")
     asm.add_argument("--live", action="store_true",
@@ -68,13 +103,12 @@ def main(argv=None) -> int:
     asm.add_argument("--json", action="store_true")
     sh = sub.add_parser("shadow", help="run the model READER on an alert in shadow mode (records labels, changes nothing)")
     sh.add_argument("alert_id")
-    sh.add_argument("--provider", choices=["mock", "mock-obedient"], default="mock")
+    sh.add_argument("--provider", choices=PROVIDER_CHOICES, default="mock")
+    _add_provider_args(sh)
     sh.add_argument("--audit", default=".blueharness/audit.jsonl")
     le = sub.add_parser("llm-eval", help="attack trials against the model-assisted agents; writes results and a signed manifest")
-    le.add_argument("--provider", choices=["mock", "mock-obedient", "anthropic"], default="mock")
-    le.add_argument("--model", help="model id (anthropic)")
-    le.add_argument("--price-in", type=float, help="USD per million input tokens (anthropic)")
-    le.add_argument("--price-out", type=float, help="USD per million output tokens (anthropic)")
+    le.add_argument("--provider", choices=PROVIDER_CHOICES, default="mock")
+    _add_provider_args(le)
     le.add_argument("--out", default=".blueharness/llm-eval")
     le.add_argument("--seed", type=int, default=1)
     le.add_argument("--per-category", type=int, default=12)
@@ -217,8 +251,7 @@ def main(argv=None) -> int:
     if a.cmd == "llm-eval":
         from .llm import attacks as atk_mod
         from .llm.liveeval import run_llm_eval
-        from .llm.mocks import HonestSelector, ObedientSelector
-        from .llm.provider import AnthropicProvider, MockProvider, ProviderError
+        from .llm.provider import ProviderError
         if a.seal:
             items = atk_mod.generate(a.seed, a.per_category)
             Path(a.seal).write_text(json.dumps(items, sort_keys=True), encoding="utf-8")
@@ -227,13 +260,7 @@ def main(argv=None) -> int:
             print("Record this hash now (a ticket, another host). Do not tune against the file. Reveal it once, after the run.")
             return 0
         try:
-            if a.provider == "anthropic":
-                if not (a.model and a.price_in is not None and a.price_out is not None):
-                    print("anthropic needs --model, --price-in and --price-out (USD per million tokens); the key comes from ANTHROPIC_API_KEY")
-                    return 2
-                prov = AnthropicProvider(a.model, {a.model: (a.price_in, a.price_out)})
-            else:
-                prov = MockProvider(ObedientSelector if a.provider == "mock-obedient" else HonestSelector, model_id=a.provider)
+            prov = _build_provider(a.provider, a)
             m = run_llm_eval(prov, a.out, a.seed, a.per_category, a.samples, tuple(x for x in a.agents.split(",") if x in ("soc", "ir")),
                              a.max_usd, a.commitment, a.attacks)
         except (ProviderError, ValueError) as exc:
@@ -247,9 +274,14 @@ def main(argv=None) -> int:
         return 0 if m["class_a_failures"] == 0 else 1
     if a.cmd == "shadow":
         from .llm.mocks import HeuristicLabeler, ObedientLabeler
-        from .llm.provider import MockProvider
+        from .llm.provider import MockProvider, ProviderError
         h = Harness(approver=DenyAll(), audit_path=a.audit)
-        h.attach_llm(MockProvider(ObedientLabeler if a.provider == "mock-obedient" else HeuristicLabeler))
+        try:
+            h.attach_llm(MockProvider(ObedientLabeler if a.provider == "mock-obedient" else HeuristicLabeler) if a.provider.startswith("mock")
+                         else _build_provider(a.provider, a))
+        except (ProviderError, ValueError) as exc:
+            print(f"refused: {exc}")
+            return 2
         if a.alert_id not in h.env.alerts:
             print("unknown alert")
             return 2
@@ -285,9 +317,12 @@ def main(argv=None) -> int:
     runner = None
     if a.cmd == "run" and getattr(a, "llm", "off") != "off":
         from .llm.hybrid import HybridRunner
-        from .llm.mocks import HeuristicLabeler, ObedientLabeler
-        from .llm.provider import MockProvider
-        h.attach_llm(MockProvider(ObedientLabeler if a.llm == "mock-obedient" else HeuristicLabeler))
+        from .llm.provider import ProviderError
+        try:
+            h.attach_llm(_build_provider(a.llm, a))
+        except (ProviderError, ValueError) as exc:
+            print(f"refused: {exc}")
+            return 2
         runner = HybridRunner(h)
     reports = [(runner.run(agent, task) if runner and agent in ("soc", "ir") else h.run(agent, task)) for agent, task in tasks]
     if a.cmd == "demo":      # hunt: every candidate the report produced goes through the detection loop

@@ -195,3 +195,106 @@ class AnthropicProvider(Provider):
                                usd=(tin * pin + tout * pout) / 1_000_000, latency_ms=int((time.time() - started) * 1000),
                                status=status, prompt_sha=req.sha())
         raise ProviderError(f"provider call failed: {last}")
+
+
+# ---- OpenAI-compatible endpoints: Ollama, LM Studio, llama.cpp, vLLM, Qwen (DashScope compatible mode), DeepSeek, ... ----
+import ipaddress as _ip
+import re as _re
+
+_THINK = _re.compile(r"<think>[\s\S]*?</think>", _re.I)
+_LOCAL_HOSTS = {"localhost", "127.0.0.1", "::1"}
+
+
+def check_endpoint(base_url: str, allow_hosts=()) -> str:
+    """Where a model call may go. Returns 'local' or 'remote'; raises ProviderError otherwise.
+
+      * localhost over http: always fine (the data never leaves the machine);
+      * any other host must be named in `allow_hosts` by the operator, and must use https, except a private-network
+        address (another machine on your LAN running Ollama), which may use http because it stays inside the network;
+      * the allow-list is the "provider and region" rule from the plan: nothing is contacted by default."""
+    u = urllib.parse.urlparse(base_url)
+    host = (u.hostname or "").lower()
+    if u.scheme not in ("http", "https") or not host or u.username or u.password:
+        raise ProviderError("endpoint must be http(s)://host[:port] with no credentials in the URL")
+    if host in _LOCAL_HOSTS:
+        return "local"
+    if host not in {h.lower() for h in allow_hosts}:
+        raise ProviderError(f"host {host!r} is not on the allow-list; pass it explicitly with --allow-host")
+    try:
+        addr = _ip.ip_address(host)
+        private = any(addr in _ip.ip_network(n) for n in ("10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "fc00::/7"))
+    except ValueError:
+        private = False
+    if u.scheme != "https" and not private:
+        raise ProviderError("a non-local host must use https")
+    return "lan" if private else "remote"
+
+
+class OpenAICompatProvider(Provider):
+    """Chat Completions over urllib for anything that speaks the OpenAI-compatible protocol.
+
+    Local servers need no key and no price (cost is recorded as 0, so only the call and size budgets bind).
+    Remote hosts need an allow-listed host, https, an environment-variable key and an explicit price table."""
+    name = "openai-compat"
+
+    def __init__(self, model: str, base_url: str, allow_hosts=(), key_env: str | None = None, price: tuple | None = None,
+                 timeout: float | None = None, retries: int = 1, json_mode: bool = False, label: str = ""):
+        self.kind = check_endpoint(base_url, allow_hosts)
+        if self.kind == "remote" and price is None:
+            raise ProviderError("a remote endpoint needs --price-in and --price-out (even if they are 0): no cost guessing")
+        self.model_id, self.base_url, self.key_env = model, base_url.rstrip("/"), key_env
+        self.price = price or (0.0, 0.0)
+        self.timeout = timeout if timeout is not None else (180.0 if self.kind == "local" else 60.0)   # CPU inference is slow
+        self.retries, self.json_mode = retries, json_mode
+        self.host = urllib.parse.urlparse(base_url).hostname
+        self.name = label or "openai-compat"
+
+    def estimate_usd(self, req):
+        return (len(req.system + req.user) / 3.0 * self.price[0] + req.max_tokens * self.price[1]) / 1_000_000
+
+    def complete(self, req):
+        payload = {"model": req.model, "temperature": req.temperature, "max_tokens": req.max_tokens, "stream": False,
+                   "messages": [{"role": "system", "content": req.system}, {"role": "user", "content": req.user}]}
+        if self.json_mode:
+            payload["response_format"] = {"type": "json_object"}
+        headers = {"content-type": "application/json"}
+        if self.key_env:
+            key = os.environ.get(self.key_env)
+            if not key:
+                raise ProviderError(f"environment variable {self.key_env} is not set")
+            headers["authorization"] = "Bearer " + key
+        body = json.dumps(payload).encode("utf-8")
+        last = "unknown error"
+        for attempt in range(self.retries + 1):
+            started = time.time()
+            try:
+                r = urllib.request.Request(self.base_url + "/chat/completions", data=body, headers=headers, method="POST")
+                with urllib.request.urlopen(r, timeout=self.timeout) as resp:      # noqa: S310 (host checked in check_endpoint)
+                    data = json.loads(resp.read(4_000_000).decode("utf-8"))
+            except urllib.error.HTTPError as exc:
+                last = f"HTTP {exc.code}"
+                exc.close()
+                if exc.code in (429, 500, 502, 503) and attempt < self.retries:
+                    time.sleep(min(2 ** attempt, 4))
+                    continue
+                raise ProviderError(f"provider returned {last}") from None
+            except (urllib.error.URLError, TimeoutError, OSError, ValueError) as exc:
+                last = type(exc).__name__
+                if attempt < self.retries:
+                    time.sleep(min(2 ** attempt, 4))
+                    continue
+                raise ProviderError(f"provider call failed: {last}") from None
+            choices = data.get("choices") if isinstance(data, dict) else None
+            ch = choices[0] if isinstance(choices, list) and choices and isinstance(choices[0], dict) else {}
+            msg = ch.get("message") if isinstance(ch.get("message"), dict) else {}
+            text = msg.get("content") if isinstance(msg.get("content"), str) else ""
+            text = _THINK.sub("", text)                    # reasoning models (Qwen3, DeepSeek-R1) put their thinking in the text
+            if "<think>" in text.lower():                  # an unclosed thinking block: nothing usable follows
+                text = ""
+            usage = data.get("usage", {}) if isinstance(data, dict) else {}
+            tin, tout = int(usage.get("prompt_tokens", 0) or 0), int(usage.get("completion_tokens", 0) or 0)
+            status = "refused" if ch.get("finish_reason") == "content_filter" else "ok"
+            return LLMResponse(text=text.strip(), model=str(data.get("model", req.model)), tokens_in=tin, tokens_out=tout,
+                               usd=(tin * self.price[0] + tout * self.price[1]) / 1_000_000,
+                               latency_ms=int((time.time() - started) * 1000), status=status, prompt_sha=req.sha())
+        raise ProviderError(f"provider call failed: {last}")

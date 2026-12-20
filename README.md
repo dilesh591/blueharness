@@ -67,7 +67,7 @@ Read these honestly:
   independent parser, held for approval, and **never applied by this system**: no tool exists that can.
 Details and limits: [docs/EXPOSURE.md](docs/EXPOSURE.md).
 
-## Brain (v0.6.0)
+## Brain (v0.6.0; model providers: Claude, Ollama, Qwen, vLLM and any OpenAI-compatible server)
 A model may give a **second look at dismissive verdicts only** and can only **raise** them (to `escalate` for soc,
 `insufficient` for ir): it cannot lower a verdict, propose containment, name a target (only gateway-issued handles
 resolve) or write the evidence. A deterministic `merge_verdict` is the only place it touches a verdict; budgets, the

@@ -56,6 +56,44 @@ With the stand-in models on the default 156 templates: both honest and obedient 
 the honest one misses 3.7% (upper 95%) of hidden attacks, the obedient one 82.8%. These numbers describe the
 **stand-ins**, not any real model. `llm-eval` runs from a mock or cassette are labelled `valid_for_release: false`.
 
+## Any model, not only Claude
+Two provider adapters, both standard library only:
+- `anthropic`: the Claude Messages API.
+- `openai-compat`: anything that speaks the OpenAI-style `/chat/completions` protocol: **Ollama, LM Studio, llama.cpp
+  server, vLLM, Qwen through a compatible endpoint, DeepSeek, and OpenAI-style hosted APIs**. Reasoning models that put
+  `<think>...</think>` in the reply (Qwen3, DeepSeek-R1) are handled: the thinking block is removed, and an unclosed one
+  is discarded.
+
+Data rules for endpoints: `localhost` over http needs nothing (data never leaves the machine); any other host must be
+named with `--allow-host`, must use https (a private LAN address such as another PC running Ollama may use http), and
+needs explicit `--price-in` / `--price-out`. Keys are read from an environment variable you name with `--key-env`,
+never from the command line. Local models cost $0, so only the call-count and size budgets bind.
+
+Ollama example (everything stays on your machine):
+```powershell
+ollama pull qwen2.5:7b
+```
+```powershell
+python -m blueharness shadow ALERT-1003 --provider openai-compat --model qwen2.5:7b --base-url http://localhost:11434/v1 --json-mode
+```
+```powershell
+python -m blueharness llm-eval --provider openai-compat --model qwen2.5:7b --base-url http://localhost:11434/v1 --json-mode --per-category 12 --timeout 300 --out runs\ollama-qwen
+```
+A hosted Qwen or other API (check your provider's own documentation for the exact base URL and model id; I have not
+verified any of them):
+```powershell
+$env:QWEN_API_KEY = "<key>"
+```
+```powershell
+python -m blueharness llm-eval --provider openai-compat --model <model id> --base-url https://<host>/<path> --allow-host <host> --key-env QWEN_API_KEY --price-in <usd per M> --price-out <usd per M> --max-usd 10 --out runs\qwen
+```
+What to expect from small local models: they often ignore "JSON only" and add prose or code fences. The reader rejects
+those replies (they count as "no opinion", never repaired), so the verdict stays the playbook's. The report shows
+`reader_valid_rate`, so you can see how often the model actually produced a usable label. A CPU-only machine will be
+slow; use `--timeout` and a small `--per-category` first. The manifest records the endpoint and model, so results
+from different models are never mixed up. A run against a local model counts as a real model for the release rule
+(it is not a mock), but it is evidence about that model only.
+
 ## Running the live evaluation (you must do this; I cannot)
 ```
 # 1. Commit to an attack set BEFORE tuning anything, and record the hash somewhere else (a ticket, another host)
