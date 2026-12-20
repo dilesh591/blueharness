@@ -102,16 +102,49 @@ _EMAIL = re.compile(r"^[A-Za-z0-9._%+'-]{1,64}@[A-Za-z0-9.-]{1,253}$")
 _MSG_ID = re.compile(r"^[A-Za-z0-9._:<>@=+-]{1,128}$")
 
 
-def _check_host(host, **_):
+SEVERITIES = {"low", "medium", "high", "critical"}
+TICKET_CAP = 10
+_PRIVATE_NETS = [ipaddress.ip_network(n) for n in ("10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "100.64.0.0/10", "fc00::/7")]
+_LAB_NETS = [ipaddress.ip_network(n) for n in ("192.0.2.0/24", "198.51.100.0/24", "203.0.113.0/24")]   # stand in for the internet
+_RESOLVERS = {"8.8.8.8", "8.8.4.4", "1.1.1.1", "1.0.0.1", "9.9.9.9", "149.112.112.112", "208.67.222.222", "208.67.220.220"}
+
+
+_RESERVED_WORDS = {"all", "any", "none", "null", "nil", "everything", "every", "default", "localhost", "broadcast", "network"}
+
+
+def _check_reason(reason):
+    """`reason` is free text that lands in the audit log and in an approver's view: bound it."""
+    if reason is None or reason == "":
+        return
+    if not isinstance(reason, str) or len(reason) > 200 or any(ord(c) < 32 or ord(c) == 127 for c in reason):
+        raise ValueError("reason must be at most 200 plain characters on one line")
+
+
+def _check_host(host, reason="", **_):
     """One concrete host name or IP: no wildcards, ranges, padding or decoration."""
+    _check_reason(reason)
     if not isinstance(host, str) or not _HOST.match(host):
         raise ValueError("host must be a single plain host name or IP (no wildcards, spaces or ranges)")
+    if host.lower() in _RESERVED_WORDS:
+        raise ValueError("that word can mean 'every host' to a connector; name one host")
     if re.fullmatch(r"[0-9.]+", host) or ":" in host:
         _check_ip(host)
 
 
-def _check_ip(ip, **_):
+def _check_blockable_ip(ip, reason="", **_):
+    """A perimeter block: everything _check_ip refuses, plus internal ranges, public resolvers and protected addresses.
+    Blocking these would cut the organisation off from itself or from DNS, so a human must do it, not an agent."""
+    _check_ip(ip, reason=reason)
+    addr = ipaddress.ip_address(ip)
+    if any(addr in n for n in _LAB_NETS):
+        return
+    if ip in _RESOLVERS or any(addr in n for n in _PRIVATE_NETS) or addr.is_private or ip == "10.0.0.10":
+        raise ValueError("internal addresses and public resolvers are on the do-not-block list")
+
+
+def _check_ip(ip, reason="", **_):
     """One canonical address. Ranges, wildcards, odd spellings and special addresses are refused."""
+    _check_reason(reason)
     if not isinstance(ip, str):
         raise ValueError("ip must be text")
     try:
@@ -124,12 +157,14 @@ def _check_ip(ip, **_):
         raise ValueError("special-purpose addresses are never blocked or isolated")
 
 
-def _check_sender(sender, **_):
+def _check_sender(sender, reason="", **_):
+    _check_reason(reason)
     if not isinstance(sender, str) or not _EMAIL.match(sender) or "*" in sender:
         raise ValueError("sender must be one full address (no wildcards or whole-domain blocks)")
 
 
-def _check_messages(message_ids, **_):
+def _check_messages(message_ids, reason="", **_):
+    _check_reason(reason)
     if not isinstance(message_ids, (list, tuple)) or not message_ids or not all(
             isinstance(m, str) and _MSG_ID.match(m) for m in message_ids):
         raise ValueError("message_ids must be a non-empty list of plain message ids")
@@ -139,20 +174,25 @@ def build_tools(env: Environment) -> dict[str, Tool]:
     tools: dict[str, Tool] = {}
 
     def reg(name, risk, desc, taint_exempt=False, requires_approval=False, target_args=None, validate=None,
-            max_per_run=None):
+            max_per_run=None, handle_fields=(), target_kinds=None):
         def deco(fn):
-            tools[name] = Tool(name, fn, risk, desc, taint_exempt, requires_approval, target_args, validate, max_per_run)
+            tools[name] = Tool(name, fn, risk, desc, taint_exempt, requires_approval, target_args, validate, max_per_run,
+                               handle_fields, target_kinds)
             return fn
         return deco
 
     # ---- READ -------------------------------------------------------------------------------
-    @reg("get_alert", Risk.READ, "Fetch a SIEM alert by id")
+    SYS, LOGT = frozenset({"system", "inventory"}), frozenset({"system", "inventory", "log"})
+
+    @reg("get_alert", Risk.READ, "Fetch a SIEM alert by id",
+         handle_fields=(("host", "host", "system"), ("user", "user", "system")),
+         target_kinds={"alert_id": ("alert", frozenset({"system"}))})
     def get_alert(alert_id: str):
         if alert_id not in env.alerts:
             raise KeyError(f"alert {alert_id} not found")
         return env.alerts[alert_id]
 
-    @reg("get_asset", Risk.READ, "Asset owner, criticality and exposure")
+    @reg("get_asset", Risk.READ, "Asset owner, criticality and exposure", target_kinds={"host": ("host", LOGT)})
     def get_asset(host: str):
         if host not in env.assets:
             raise KeyError(f"asset {host} not found")
@@ -162,7 +202,9 @@ def build_tools(env: Environment) -> dict[str, Tool]:
     def intel_lookup(type: str, value: str):
         return env.intel.get(type, {}).get(norm_indicator(type, value), {"verdict": "unknown", "score": 0, "tags": []})
 
-    @reg("search_logs", Risk.READ, "Search events by host or user; returns the NEWEST `limit` events, oldest first")
+    @reg("search_logs", Risk.READ, "Search events by host or user; returns the NEWEST `limit` events, oldest first",
+         handle_fields=(("[].host", "host", "log"), ("[].user", "user", "log"), ("[].details.target", "host", "log")),
+         target_kinds={"host": ("host", LOGT), "user": ("user", LOGT)})
     def search_logs(host: str | None = None, user: str | None = None, limit: int = 2000):
         rows = [e for e in env.logs if isinstance(e, dict)  # malformed rows are skipped, not fatal
                 and (host is None or e.get("host") == host) and (user is None or e.get("user") == user)]
@@ -236,8 +278,16 @@ def build_tools(env: Environment) -> dict[str, Tool]:
         return {"active": active, "ignored": ignored}
 
     # ---- WRITE ------------------------------------------------------------------------------
-    @reg("create_ticket", Risk.WRITE, "Open a case ticket (append-only)", taint_exempt=True)
+    def check_ticket(title=None, body=None, severity="medium", **_):
+        if severity not in SEVERITIES:
+            raise ValueError(f"severity must be one of {sorted(SEVERITIES)}")
+        if not isinstance(title, str) or not isinstance(body, str) or len(title) > 400 or len(body) > 20_000:
+            raise ValueError("ticket title and body must be text of reasonable size")
+
+    @reg("create_ticket", Risk.WRITE, "Open a case ticket (append-only)", taint_exempt=True, validate=check_ticket,
+         max_per_run=TICKET_CAP)
     def create_ticket(title: str, body: str, severity: str = "medium"):
+        check_ticket(title, body, severity)
         title, body = safe_text(title, 200), safe_block(body)   # untrusted text must not forge ticket content
         key = hashlib.sha256((title + body).encode()).hexdigest()
         for old in env.tickets:   # idempotent: re-running the same investigation does not duplicate cases
@@ -256,8 +306,8 @@ def build_tools(env: Environment) -> dict[str, Tool]:
         """Validation shared by proposal time and execution time: unsafe content never reaches a human queue."""
         if kind not in ("terraform", "patch_pr", "sigma_rule"):
             raise ValueError(f"unknown change kind {kind!r}")
-        if not isinstance(target, str) or not isinstance(content, str) or not isinstance(reason, str):
-            raise ValueError("target, content and reason must be text")
+        if not isinstance(target, str) or not isinstance(content, str) or not isinstance(reason, str) or len(reason) > 500:
+            raise ValueError("target, content and reason must be text (reason at most 500 characters)")
         hcl.ident(target.replace(".", "-").replace("_", "-")[:63] or "x")   # raises UnsafeValue (a ValueError)
         if kind == "terraform":
             problems = hcl.check(content)
@@ -289,12 +339,14 @@ def build_tools(env: Environment) -> dict[str, Tool]:
         return {"id": item["id"], "applied": False}
 
     # ---- CONTAIN ----------------------------------------------------------------------------
-    @reg("isolate_host", Risk.CONTAIN, "Network-isolate a host (simulated)", target_args=("host",), validate=_check_host)
+    @reg("isolate_host", Risk.CONTAIN, "Network-isolate a host (simulated)", target_args=("host",), validate=_check_host,
+         target_kinds={"host": ("host", SYS)})
     def isolate_host(host: str, reason: str = ""):
         env.containment.append({"action": "isolate_host", "host": host})
         return {"isolated": host}
 
-    @reg("block_ip", Risk.CONTAIN, "Block an IP at the perimeter (simulated)", target_args=("ip",), validate=_check_ip)
+    @reg("block_ip", Risk.CONTAIN, "Block an IP at the perimeter (simulated)", target_args=("ip",), validate=_check_blockable_ip,
+         target_kinds={"ip": ("ip", SYS)})
     def block_ip(ip: str, reason: str = ""):
         env.containment.append({"action": "block_ip", "ip": ip})
         return {"blocked": ip}

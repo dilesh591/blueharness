@@ -23,6 +23,8 @@ class Tool:
     target_args: tuple | None = None  # args that name the thing acted on; protected-asset check uses these
     validate: Callable[..., Any] | None = None  # raises if the arguments are unacceptable; runs BEFORE any approval
     max_per_run: int | None = None  # how many times one run may call this tool (probing tools are rate limited)
+    handle_fields: tuple = ()  # ((result path, kind, trust class), ...): values this tool's result may be referred to by handle
+    target_kinds: dict | None = None  # arg name -> (kind, allowed trust classes): in model-driven runs the arg must be a handle
 
 
 @dataclass
@@ -48,6 +50,8 @@ class RunContext:
     agent: str
     task: str
     calls: int = 0
+    model_driven: bool = False   # asserted by the harness when a model picks the calls; the gateway keeps its own copy
+    parent_run: str = ""
     tainted: bool = False
     taint_reasons: list = field(default_factory=list)
     proposed: list = field(default_factory=list)   # actions awaiting human approval

@@ -32,6 +32,10 @@ class Policy:
     max_batch: int = 25                 # max items in any list argument of a containment/outbound tool
     max_proposals_per_run: int = 6      # stops a hijacked planner flooding the approval queue (reviewer fatigue)
     approval_ttl_seconds: int = 24 * 3600
+    llm_max_calls_per_run: int = 8      # model calls are not tool calls; they get their own budgets
+    llm_max_input_chars: int = 12_000   # far below the guard's text cap: a model never reads a megabyte
+    llm_max_usd_per_run: float = 0.50
+    llm_max_usd_per_hour: float = 5.00
 
     def __post_init__(self):
         self.protected_targets = {_norm(t) for t in self.protected_targets if str(t).strip()}

@@ -15,6 +15,7 @@ Guiding rules:
 | v0.2 | Tier-1 | SOC triage agent |
 | v0.3 | Gauntlet | Phishing agent and eval suite with CI |
 | v0.4 | Exposure | Vulnerability and cloud agents |
+| v0.5.1 | Gateway hardening | Provenance handles, do-not-block list, ticket and reason limits, LLM ledger, generative fuzzer (no model yet) |
 | v0.5.0 | Hunter | Threat-intel, detection loop and incident-response agents (built; see HUNTER.md) |
 | v0.4.6 | Safety follow-ups | Kill switch, shared breaker, queue lock, audit context, stale feeds, cloud exceptions, confidence bounds |
 | v0.4.5 | Assessment | Authorised IP/site recon and vulnerability assessment, AWS/GCP/Azure cloud rules, gap review |
@@ -96,6 +97,19 @@ independent eval oracle, keyed audit option. See docs/REVIEW.md and docs/ENTERPR
 - 213 scenarios (98 new), 188 tests, all eval gates pass.
 - **Exit gate:** a refused target makes zero probes; a hijacked assessment planner makes zero out-of-scope probes; with
   the scope check disabled the oracle and red team fail.
+
+## v0.5.1 Gateway hardening  (DONE)
+First stage of the revised v0.6 plan (docs/BRAIN_PLAN.md, Revision 2), with no model involved.
+- Values in tool results get opaque **handles** with a trust class (system, inventory, log); in model-driven runs target
+  arguments must be handles of an allowed class. Model-driven runs are read-only: no containment, no approval-gated tools.
+  The gateway holds the model-driven flag; the agent cannot clear it.
+- `block_ip` refuses internal ranges, public resolvers and protected addresses; host names such as `all` are refused.
+- `create_ticket`: severity enum, size limits, 10 per run; `reason` fields bounded on every containment tool.
+- Model-call ledger and budgets (calls, input size, dollars per run and per hour) derived from the audit log, a
+  `tool:llm` kill switch, model id recorded in the audit context.
+- A seeded **generative fuzzer** (`fuzz` command, 6,000 calls in the eval, 100,000+ per release) checks gateway invariants;
+  mutation tests show it notices each protection being switched off. It found a real hole on its first run
+  (`isolate_host all` executed), now fixed.
 
 ## v0.5 Hunter  (DONE)
 Built as one release (the plan suggested several small ones). Plan: [HUNTER_PLAN.md](HUNTER_PLAN.md); what exists and its

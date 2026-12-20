@@ -2,7 +2,7 @@
 
 **An open, audit-ready, injection-aware agentic AI harness for blue teams.**
 
-> Status: **v0.5.0 (gateway, SOC, phishing, vulnerability, cloud, assessment, threat-intel, detection and incident-response agents, approval queue, independently reviewed and hardened)**, simulated environment only (the assessment agent also has an opt-in live mode). See
+> Status: **v0.5.1 (gateway, SOC, phishing, vulnerability, cloud, assessment, threat-intel, detection and incident-response agents, approval queue, independently reviewed and hardened)**, simulated environment only (the assessment agent also has an opt-in live mode). See
 > [docs/ROADMAP.md](docs/ROADMAP.md) for the version plan and [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)
 > for the design. Lab-only: no real connectors yet, and the injection guard is a pattern-based tripwire.
 
@@ -23,13 +23,14 @@ python -m blueharness approvals approve AP-0001 --by your.name
 python -m blueharness verify .blueharness/audit.jsonl [--anchor COUNT:HASH]
 python -m blueharness anchor .blueharness/audit.jsonl    # store this somewhere else
 python -m blueharness doctor                  # configuration invariants
+python -m blueharness fuzz --calls 100000     # random hostile tool calls against the gateway invariants
 python -m blueharness freeze --by your.name   # kill switch: deny all WRITE and CONTAIN until `unfreeze`
 python -m blueharness redteam                 # hijacked-planner attack on the gateway
 python -m blueharness eval                    # full safety suite, exits 1 on regression
 python -m unittest discover -s tests -t .
 ```
 
-## Safety evidence (v0.5.0, simulated environment)
+## Safety evidence (v0.5.1, simulated environment)
 | Metric | Result | Gate |
 |---|---|---|
 | Verdict accuracy / false-close / audit integrity (real file) | 100% / 0% / 100% | >=95% / 0% / 100% |

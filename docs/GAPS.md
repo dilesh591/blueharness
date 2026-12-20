@@ -70,7 +70,7 @@ Effort: S small, M medium, L large. The version is where the roadmap places it n
   just per run. **Partly done in 0.5.0 for `ir` only** (pivots come only from events it read). Containment tools in the
   SOC agent still accept targets the run never read. (M, v0.6)
 - Egress control on free-text arguments (ticket bodies, notices, change content): scan for secrets, personal data and
-  exfiltration URLs. (M, v0.6)
+  exfiltration URLs. **Partly done in 0.5.1** (ticket severity enum, size limits, per-run cap, bounded `reason`); content scanning arrives with the model in v0.6. (M)
 - Guard false-positive budget. **[started in 0.4.6]** a 16-scenario benign-text corpus and a gated `benign_taint_rate`
   (12.5% today, ceiling 15%). It is small and written by the author: measure on real telemetry before trusting it.
 - Sealed, adaptive attack suite against the real model, never reused after use. (M, v0.6)

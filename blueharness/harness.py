@@ -8,7 +8,7 @@ from .approvals import ApprovalQueue
 from .audit import AuditLog
 from .env import Environment, build_tools
 from .gateway import Gateway
-from .policy import Approver, Policy, ProposeOnly
+from .policy import AgentProfile, Approver, Policy, ProposeOnly
 from .render import safe_text
 from .sampledata import PROTECTED
 from .types import Report, Risk
@@ -37,6 +37,10 @@ class Harness:
         self.policy = policy or Policy(protected_targets=base)
         self.tools = build_tools(self.env)
         profiles = {name: cls.profile for name, cls in AGENTS.items()}
+        for name, base_p in list(profiles.items()):      # the read-only twin a model-driven phase of each agent runs under
+            profiles[name + "-llm"] = AgentProfile(
+                name=name + "-llm", max_risk=Risk.READ, max_calls=12,
+                allowed_tools=frozenset(t for t in base_p.allowed_tools if t in self.tools and self.tools[t].risk == Risk.READ))
         kwargs = {"clock": clock} if clock else {}
         self.gateway = Gateway(self.tools, profiles, self.policy, approver or ProposeOnly(),
                                self.audit, self.queue, **kwargs)

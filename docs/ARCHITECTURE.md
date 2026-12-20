@@ -33,7 +33,7 @@ for when each part is planned.
 - **Guard:** injection scanner plus fencing for untrusted text.
 - **Audit:** JSONL with SHA-256 chain; `verify` detects edits, deletions and reordering.
 - **Agents:** generator-style playbooks first (v0.2 to v0.5); LLM planner added in v0.6 behind the same gateway.
-- **Brain (planned, v0.6):** text-only LLM interface for case notes; never holds tools.
+- **Brain (planned, v0.6):** a READER model (no tools, schema-bound output) and a read-only selector that chooses from a menu the harness builds; neither can propose containment, and every target is a gateway-issued handle with a trust class. See [BRAIN_PLAN.md](BRAIN_PLAN.md).
 - **Eval:** labeled scenarios, injection corpus, metrics, CI gate.
 - **GRC (planned, v0.7):** control mapping and evidence collection built on the audit log.
 - **Scope gate (`scope.py`) and network layer (`net.py`):** the authorisation check and the only code that opens sockets; see [VA.md](VA.md).

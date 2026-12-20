@@ -114,7 +114,11 @@ def add_hunter_tools(env, reg):
                      "status": "no template: needs correlation across events, not a single-event rule"})
         return rows
 
-    @reg("find_related_alerts", Risk.READ, "Other alerts sharing a host, user or indicator value", max_per_run=6)
+    _LOG = frozenset({"system", "inventory", "log"})
+
+    @reg("find_related_alerts", Risk.READ, "Other alerts sharing a host, user or indicator value", max_per_run=6,
+         handle_fields=(("[]", "alert", "system"),),
+         target_kinds={"host": ("host", _LOG), "user": ("user", _LOG)})
     def find_related_alerts(host: str | None = None, user: str | None = None, indicator: str | None = None):
         out = []
         for aid, a in env.alerts.items():

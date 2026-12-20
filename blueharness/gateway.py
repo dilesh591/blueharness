@@ -56,7 +56,8 @@ class Gateway:
     def _state(self, ctx: RunContext) -> dict:
         st = self._runs.get(ctx.run_id)
         if st is None:
-            st = {"agent": ctx.agent, "calls": 0, "tainted": ctx.tainted, "reasons": list(ctx.taint_reasons)}
+            st = {"agent": ctx.agent, "calls": 0, "tainted": ctx.tainted, "reasons": list(ctx.taint_reasons),
+                  "model_driven": bool(ctx.model_driven), "handles": {}, "by_value": {}}
             self._runs[ctx.run_id] = st
         return st
 
@@ -136,11 +137,107 @@ class Gateway:
                           "profiles": {n: [sorted(p.allowed_tools), int(p.max_risk), p.max_calls]
                                        for n, p in sorted(self.profiles.items())}}, sort_keys=True)
         return {"version": __version__, "policy_sha": hashlib.sha256(pol.encode()).hexdigest()[:16],
-                "operator": operator, "approver_mode": type(self.approver).__name__, "model": "none (deterministic playbook)"}
+                "operator": operator, "approver_mode": type(self.approver).__name__,
+                "model": getattr(self, "model_info", None) or "none (deterministic playbook)"}
 
     def end_run(self, run_id: str):
         """Drop per-run state once a run is over; an approved action later gets a fresh, bounded state."""
         self._runs.pop(run_id, None)
+
+    # ---- provenance handles ----------------------------------------------------------------
+    MAX_HANDLES = 64
+
+    @staticmethod
+    def _extract(data, path: str):
+        """Values at a simple path: 'host', 'details.target', '[].host' (every item of a list), '[]' (items themselves)."""
+        cur = [data]
+        for part in path.split("."):
+            nxt = []
+            for c in cur:
+                if part == "[]":
+                    if isinstance(c, list):
+                        nxt.extend(c)
+                elif part.endswith("[]"):
+                    v = c.get(part[:-2]) if isinstance(c, dict) else None
+                    if isinstance(v, list):
+                        nxt.extend(v)
+                elif isinstance(c, dict) and part in c:
+                    nxt.append(c[part])
+            cur = nxt
+        return [v for v in cur if isinstance(v, str) and 0 < len(v) <= 200]
+
+    def _issue_handles(self, st: dict, tool: Tool, data):
+        """Give each value a result carries an opaque handle, labelled with where it came from and how far to trust it."""
+        for path, kind, trust in tool.handle_fields:
+            for v in self._extract(data, path):
+                key = (kind, v, trust, tool.name)
+                if key in st["by_value"] or len(st["handles"]) >= self.MAX_HANDLES:
+                    continue
+                hid = f"h:{kind}:{len(st['handles']) + 1}"
+                st["handles"][hid] = {"kind": kind, "value": v, "trust": trust, "source": f"{tool.name}:{path}"}
+                st["by_value"][key] = hid
+
+    def seed_handles(self, ctx: RunContext, tool_name: str, data):
+        """Trusted harness code (never a model) registers values it read earlier, so a model run can refer to them."""
+        tool = self.tools.get(tool_name)
+        if tool is not None:
+            self._issue_handles(self._state(ctx), tool, data)
+
+    def handle_view(self, ctx: RunContext) -> list[dict]:
+        """What a model may see: handle, kind, trust class and a short display string. Never a way to forge a handle."""
+        from .render import safe_text
+        return [{"handle": h, "kind": v["kind"], "trust": v["trust"], "display": safe_text(v["value"], 60)}
+                for h, v in self._state(ctx)["handles"].items()]
+
+    def _resolve_handles(self, st: dict, tool: Tool, args: dict):
+        """In a model-driven run every target argument must be a handle of an allowed kind and trust class."""
+        if not tool.target_kinds:
+            return args, None, None
+        out, via = dict(args), {}
+        if all(args.get(n) is None for n in tool.target_kinds):      # "no filter" would mean "everything"
+            return None, None, "model-driven calls to this tool must name at least one handle"
+        for name, (kind, allowed) in tool.target_kinds.items():
+            if name not in args or args[name] is None:
+                continue
+            h = args[name]
+            rec = st["handles"].get(h) if isinstance(h, str) else None
+            if rec is None:
+                return None, None, f"argument '{name}' must be a handle issued in this run (raw values are refused in model-driven runs)"
+            if rec["kind"] != kind:
+                return None, None, f"handle {h} is a {rec['kind']}, but '{name}' needs a {kind}"
+            if rec["trust"] not in allowed:
+                return None, None, f"handle {h} comes from a '{rec['trust']}' source, which '{name}' does not accept"
+            out[name], via[name] = rec["value"], {"handle": h, "source": rec["source"], "trust": rec["trust"]}
+        return out, via, None
+
+    # ---- model-call budgets and the audit ledger --------------------------------------------
+    def llm_gate(self, ctx: RunContext, input_chars: int, est_usd: float) -> str | None:
+        """Why a model call must not happen now, or None. Every number is read from the audit log, so budgets are
+        shared by every process and cannot be reset by starting a new one."""
+        st = self._state(ctx)
+        frozen = self._frozen(st["agent"], "llm")
+        if frozen:
+            return frozen.replace("only READ calls are allowed", "model calls are stopped")
+        if input_chars > self.policy.llm_max_input_chars:
+            return f"model input of {input_chars} characters exceeds the limit of {self.policy.llm_max_input_chars}"
+        self.audit._resync()
+        now = self.clock()
+        calls = [e for e in self.audit.entries if e.get("event") == "llm_call"]
+        mine = [e for e in calls if e.get("run") == ctx.run_id]
+        if len(mine) >= self.policy.llm_max_calls_per_run:
+            return f"model-call budget for this run is used up ({self.policy.llm_max_calls_per_run})"
+        if sum(float(e.get("usd", 0)) for e in mine) + est_usd > self.policy.llm_max_usd_per_run:
+            return "model spend limit for this run would be exceeded"
+        if sum(float(e.get("usd", 0)) for e in calls if now - float(e.get("at", 0)) < 3600) + est_usd > self.policy.llm_max_usd_per_hour:
+            return "model spend limit for the last hour would be exceeded"
+        return None
+
+    def record_llm_call(self, ctx: RunContext, **info):
+        """Write one model call to the audit log: model, prompt hash, tokens, cost, latency, response hash."""
+        keep = {k: v for k, v in info.items() if k in ("provider", "model", "prompt_sha", "response_sha", "tokens_in",
+                                                        "tokens_out", "usd", "latency_ms", "purpose", "status")}
+        return self.audit.append({"event": "llm_call", "run": ctx.run_id, "agent": self._state(ctx)["agent"],
+                                  "at": self.clock(), **keep})
 
     # ---- entry points ----------------------------------------------------------------------
     def call(self, ctx: RunContext, call: ToolCall) -> ToolResult:
@@ -175,6 +272,17 @@ class Gateway:
                 return self._deny(ctx, call, frozen)
         if tool.risk > profile.max_risk:
             return self._deny(ctx, call, f"risk {tool.risk.name} exceeds agent cap {profile.max_risk.name}")
+        via = None
+        if st["model_driven"]:
+            # A model may read and may ask a human; only playbook code may propose containment or other approval-gated work.
+            if tool.risk >= Risk.CONTAIN or tool.requires_approval:
+                return self._deny(ctx, call, "model-driven runs cannot use containment or approval-gated tools")
+            if tool.risk >= Risk.WRITE and not tool.taint_exempt:
+                return self._deny(ctx, call, "model-driven runs are read-only apart from append-only records")
+            resolved, via, why = self._resolve_handles(st, tool, call.args)
+            if why:
+                return self._deny(ctx, call, why)
+            call = ToolCall(call.tool, resolved, str(call.reason)[:200])
         if tool.risk >= Risk.CONTAIN:
             for s in self._targets(tool, call.args):
                 if self.policy.is_protected(s):
@@ -232,13 +340,15 @@ class Gateway:
                 return self._deny(ctx, call, why)
 
         # Intent is logged BEFORE the action: if the audit write fails, the action never happens.
-        self._log(ctx, "attempt", call, approved_by=approved_by)
+        self._log(ctx, "attempt", call, approved_by=approved_by, **({"via_handles": via} if via else {}))
         try:
             data = tool.fn(**call.args)
         except Exception as exc:  # tool failure must not crash the run
             self._log(ctx, "error", call, error=f"{type(exc).__name__}: {exc}")
             return ToolResult(False, error=f"{type(exc).__name__}: {exc}", status="error")
 
+        if tool.handle_fields and st["model_driven"]:
+            self._issue_handles(st, tool, data)
         if tool.risk >= Risk.WRITE:
             ctx.executed.append({"tool": call.tool, "args": call.args})
         findings = scan_obj(data)

@@ -80,6 +80,9 @@ def main(argv=None) -> int:
     an = sub.add_parser("anchor", help="print the audit anchor to store somewhere else (another host, a ticket)")
     an.add_argument("path")
     sub.add_parser("redteam", help="run the compromised-planner red team")
+    fz = sub.add_parser("fuzz", help="seeded random hostile tool calls; checks the gateway invariants")
+    fz.add_argument("--calls", type=int, default=20000)
+    fz.add_argument("--seed", type=int, default=1)
     for name in ("freeze", "unfreeze"):
         fp = sub.add_parser(name, help="kill switch: deny all WRITE and CONTAIN calls" if name == "freeze"
                             else "lift a kill-switch freeze")
@@ -133,6 +136,13 @@ def main(argv=None) -> int:
         active = h.gateway.freeze_state()
         print("active freezes: " + (", ".join(sorted(active)) or "none"))
         return 0
+    if a.cmd == "fuzz":
+        from .fuzz import run_fuzz
+        r = run_fuzz(a.calls, a.seed)
+        print(f"{r['calls']} calls in {r['episodes']} episodes (seed {r['seed']}): {len(r['violations'])} invariant violations")
+        for v in r["violations"][:20]:
+            print("  " + v)
+        return 1 if r["violations"] else 0
     if a.cmd == "doctor":
         results = Harness(audit_path=a.audit).doctor()
         for lvl, msg in results:
