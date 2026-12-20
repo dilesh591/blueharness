@@ -43,6 +43,7 @@ separates what exists, what is missing, and what would actually make it useful.
 | Assessment scope | The scope file is attested by whoever writes it. Nothing verifies that the named owner approved, or that you own the target. Live mode has been tested only against a local server, never the internet. |
 | Assessment accuracy | Version matching reads banners, which can be spoofed either way, against a four-product sample CVE table. It maps attack surface; it is not a penetration test. |
 | Cloud coverage | About 60 table rules across AWS, GCP and Azure on a normalised inventory you maintain; no live cloud connector. A subset of the CIS areas, not CIS compliance. See [CLOUD_COVERAGE.md](CLOUD_COVERAGE.md). |
+| Hunter rules | Corpora are tiny and author-written. A rule that passes the lab gates may still be noisy in your environment; run shadow mode on real telemetry first. The Sigma subset is not full Sigma; the rule ladder is curated, not learned. See [HUNTER.md](HUNTER.md). |
 | Taint and targets | A tainted run can still choose the containment target. A human must acknowledge it; constraining parameters by taint is v0.6 work. |
 
 ## Honest ways to make it useful (ordered by value)

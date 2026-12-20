@@ -17,7 +17,7 @@ def file_lock(path: str | Path, timeout: float = 10.0, stale: float = 30.0):
             fd = os.open(lock, os.O_CREAT | os.O_EXCL | os.O_WRONLY)
             os.close(fd)
             break
-        except FileExistsError:
+        except (FileExistsError, PermissionError):   # Windows reports a lock that is being deleted as access denied
             with contextlib.suppress(OSError):
                 if time.time() - lock.stat().st_mtime > stale:
                     lock.unlink()

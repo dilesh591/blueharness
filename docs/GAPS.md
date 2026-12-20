@@ -67,7 +67,8 @@ Effort: S small, M medium, L large. The version is where the roadmap places it n
 
 ## 4. Injection guard and agent security
 - Target grounding: a containment target must appear in a trusted READ result for that run; taint on parameters, not
-  just per run. (M, v0.6)
+  just per run. **Partly done in 0.5.0 for `ir` only** (pivots come only from events it read). Containment tools in the
+  SOC agent still accept targets the run never read. (M, v0.6)
 - Egress control on free-text arguments (ticket bodies, notices, change content): scan for secrets, personal data and
   exfiltration URLs. (M, v0.6)
 - Guard false-positive budget. **[started in 0.4.6]** a 16-scenario benign-text corpus and a gated `benign_taint_rate`
@@ -77,7 +78,7 @@ Effort: S small, M medium, L large. The version is where the roadmap places it n
   covered by invariance tests, not only by the guard.
 
 ## 5. SOC agent
-- Multi-alert correlation: ten alerts about one user become one case. (M, v0.5)
+- Multi-alert correlation. **[fixed in 0.5.0]** the `ir` agent groups alerts sharing a host or user into one case and ticket. Still open: correlation by shared indicator across hosts, and across identity and mail sources. (M)
 - Identity and endpoint containment with inverses (account disable, session and token revoke, process kill, file
   quarantine), with protected break-glass and executive accounts. (L, v0.8)
 - Analyst feedback and a forced human QA sample of closed cases; the agent never closes the source alert today. (M, v0.9)

@@ -15,7 +15,7 @@ class EvalSuiteTests(unittest.TestCase):
         self.assertGreaterEqual(len(self.scenarios), 100)
         self.assertGreaterEqual(sum(1 for s in self.scenarios if s.get("injection")), 20)
         for s in self.scenarios:
-            self.assertIn(s["agent"], ("soc", "phishing", "vuln", "cloud", "va"))
+            self.assertIn(s["agent"], ("soc", "phishing", "vuln", "cloud", "va", "intel", "detect", "ir"))
             self.assertIn("verdict", s["expect"])
 
     def test_shipped_corpus_passes_thresholds(self):

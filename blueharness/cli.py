@@ -64,6 +64,10 @@ def main(argv=None) -> int:
     asm.add_argument("--approver", choices=APPROVERS, default="propose")
     asm.add_argument("--audit", default=".blueharness/audit.jsonl")
     asm.add_argument("--json", action="store_true")
+    hp = sub.add_parser("hunt", help="threat report -> candidate rules -> detection tests -> proposals for a human")
+    hp.add_argument("report", help="report id, for example RPT-5001")
+    hp.add_argument("--approver", choices=APPROVERS, default="propose")
+    hp.add_argument("--audit", default=".blueharness/audit.jsonl")
     e = sub.add_parser("eval", help="run the safety eval suite")
     e.add_argument("--scenarios", default=None, help="directory of scenario JSON files")
     e.add_argument("--json", action="store_true")
@@ -171,6 +175,18 @@ def main(argv=None) -> int:
 
     if a.cmd == "assess":
         return _assess(a)
+    if a.cmd == "hunt":
+        if a.approver == "auto":
+            print("WARNING: --approver auto approves every proposal without a human. Lab use only.", file=sys.stderr)
+        h = Harness(approver=APPROVERS[a.approver](), audit_path=a.audit)
+        out = [render(h.run("intel", a.report))]
+        for cid in sorted(h.env.candidates):
+            out.append(render(h.run("detect", cid)))
+        out.append(render(h.run("detect", "COVERAGE")))
+        print((chr(10)*2).join(out))
+        pend = len(h.queue.pending())
+        print(f"{chr(10)}rules awaiting human approval: {pend}; nothing is deployed by this system")
+        return 0
 
     if a.approver == "auto":
         print("WARNING: --approver auto approves every containment and change without a human. Lab use only.", file=sys.stderr)
@@ -181,8 +197,12 @@ def main(argv=None) -> int:
              + [("cloud", t) for t in ("bkt-customer-exports", "pol-ci-deploy", "sg-bastion", "db-orders",
                                        "bkt-private-logs", "stg-az-public", "gke-prod", "acct-aws-main")]
              + [("va", t) for t in ("192.0.2.20", "https://secure.lab.example", "hostile.lab.example", "10.0.0.10")]
+             + [("ir", t) for t in ("ALERT-1001", "ALERT-1003")]
+             + [("intel", "RPT-5001")]
              if a.cmd == "demo" else [(a.agent, a.task)])
     reports = [h.run(agent, task) for agent, task in tasks]
+    if a.cmd == "demo":      # hunt: every candidate the report produced goes through the detection loop
+        reports += [h.run("detect", cid) for cid in sorted(h.env.candidates)]
     if a.json:
         print(json.dumps([r.__dict__ for r in reports], indent=2, default=str))
     else:

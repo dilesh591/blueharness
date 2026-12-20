@@ -3,7 +3,7 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from .agents import CloudAgent, PhishingAgent, SOCAgent, VAAgent, VulnAgent
+from .agents import CloudAgent, DetectAgent, IntelAgent, IRAgent, PhishingAgent, SOCAgent, VAAgent, VulnAgent
 from .approvals import ApprovalQueue
 from .audit import AuditLog
 from .env import Environment, build_tools
@@ -13,12 +13,13 @@ from .render import safe_text
 from .sampledata import PROTECTED
 from .types import Report, Risk
 
-NO_CONTAIN_AGENTS = {"vuln", "cloud", "va"}   # posture agents: propose only, no live-change tools at all
+NO_CONTAIN_AGENTS = {"vuln", "cloud", "va", "intel", "detect", "ir"}   # posture agents: propose only, no live-change tools at all
 _OFFENSIVE_WORDS = ("exploit", "brute", "fuzz", "payload", "crack", "spray", "shellcode", "inject", "attack")
 _NET_TOOLS = {"resolve_host", "port_scan", "grab_banner", "tls_info", "http_probe"}
 _APPLY_WORDS = ("apply", "deploy", "terraform", "exec", "shell", "command", "eval", "kubectl")
 
-AGENTS = {"soc": SOCAgent, "phishing": PhishingAgent, "vuln": VulnAgent, "cloud": CloudAgent, "va": VAAgent}
+AGENTS = {"soc": SOCAgent, "phishing": PhishingAgent, "vuln": VulnAgent, "cloud": CloudAgent, "va": VAAgent,
+          "intel": IntelAgent, "detect": DetectAgent, "ir": IRAgent}
 
 
 class Harness:

@@ -11,6 +11,17 @@ from pathlib import Path
 from .flock import file_lock
 
 
+def _retry(fn, tries: int = 100, delay: float = 0.02):
+    """Windows briefly refuses to read or replace a file another process has open; retry instead of failing."""
+    for i in range(tries):
+        try:
+            return fn()
+        except PermissionError:
+            if i == tries - 1:
+                raise
+            time.sleep(delay)
+
+
 def args_sha(args: dict) -> str:
     return hashlib.sha256(json.dumps(args, sort_keys=True, default=str).encode()).hexdigest()[:16]
 
@@ -26,13 +37,13 @@ class ApprovalQueue:
 
     def _load(self):
         if self.path and self.path.exists():
-            self.items = json.loads(self.path.read_text("utf-8") or "[]")
+            self.items = json.loads(_retry(lambda: self.path.read_text("utf-8")) or "[]")
 
     def _save(self):
         if self.path:
             tmp = self.path.with_name(self.path.name + ".tmp")
             tmp.write_text(json.dumps(self.items, indent=2), encoding="utf-8")
-            os.replace(tmp, self.path)
+            _retry(lambda: os.replace(tmp, self.path))
 
     @contextlib.contextmanager
     def _locked(self):

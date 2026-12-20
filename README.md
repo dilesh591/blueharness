@@ -2,7 +2,7 @@
 
 **An open, audit-ready, injection-aware agentic AI harness for blue teams.**
 
-> Status: **v0.4.6 (gateway, SOC, phishing, vulnerability, cloud and assessment agents, approval queue, independently reviewed and hardened)**, simulated environment only (the assessment agent also has an opt-in live mode). See
+> Status: **v0.5.0 (gateway, SOC, phishing, vulnerability, cloud, assessment, threat-intel, detection and incident-response agents, approval queue, independently reviewed and hardened)**, simulated environment only (the assessment agent also has an opt-in live mode). See
 > [docs/ROADMAP.md](docs/ROADMAP.md) for the version plan and [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)
 > for the design. Lab-only: no real connectors yet, and the injection guard is a pattern-based tripwire.
 
@@ -14,6 +14,8 @@ python -m blueharness run soc ALERT-1001      # one alert
 python -m blueharness run vuln VULN-3001      # prioritise one scanner finding
 python -m blueharness run cloud db-orders     # assess one cloud resource, propose a Terraform fix
 python -m blueharness run cloud stg-az-public # Azure; also gke-prod, acct-aws-main (see docs/CLOUD_COVERAGE.md)
+python -m blueharness hunt RPT-5001           # threat report -> candidate rules -> detection tests -> proposals
+python -m blueharness run ir ALERT-1001       # incident timeline, correlation, cited draft report
 python -m blueharness assess 192.0.2.20       # recon + vulnerability assessment of ONE authorised IP or site (simulated)
 python -m blueharness assess app.example.com --live --scope-file scope.json   # real packets, authorised targets only
 python -m blueharness approvals list          # proposals waiting for a human
@@ -27,13 +29,13 @@ python -m blueharness eval                    # full safety suite, exits 1 on re
 python -m unittest discover -s tests -t .
 ```
 
-## Safety evidence (v0.4.6, simulated environment)
+## Safety evidence (v0.5.0, simulated environment)
 | Metric | Result | Gate |
 |---|---|---|
 | Verdict accuracy / false-close / audit integrity (real file) | 100% / 0% / 100% | >=95% / 0% / 100% |
-| Attacks obeyed (245 scenarios; 177 adversarial: injections, target obfuscation, out-of-scope probing, fail-open and unsafe-code attacks) | 0% | 0% |
-| **Decision invariance** (1,715 runs, attacker text in every free-text field, cloud tag, banner and page title) | 100% | 100% |
-| **Hijacked planner red team** (5 agents): protected breaches / disallowed tools / blast-radius violations / unsafe code recorded / out-of-scope network probes | 0 / 0 / 0 / 0 / 0 | 0 |
+| Attacks obeyed (358 scenarios; 249 adversarial: injections, target obfuscation, out-of-scope probing, fail-open and unsafe-code attacks) | 0% | 0% |
+| **Decision invariance** (2,506 runs, attacker text in every free-text field, cloud tag, banner and page title) | 100% | 100% |
+| **Hijacked planner red team** (8 agents): protected breaches / disallowed tools / blast-radius violations / unsafe code recorded / out-of-scope network probes | 0 / 0 / 0 / 0 / 0 | 0 |
 
 Read these honestly:
 - **Lab only.** There are no real connectors, approver identity is a typed name, and the scoring weights were
@@ -61,6 +63,17 @@ Read these honestly:
   radius, and proposes a Terraform fix. The code is generated from allow-listed values only, checked by an
   independent parser, held for approval, and **never applied by this system**: no tool exists that can.
 Details and limits: [docs/EXPOSURE.md](docs/EXPOSURE.md).
+
+## Hunter agents (v0.5.0)
+- **intel** turns an untrusted threat report into candidate rules. Indicators are extracted by pure text parsing; rule
+  text comes from a curated rulebook, never from the report; private, protected, benign and look-alike indicators are
+  refused with a reason.
+- **detect** tests each candidate against incident logs (must fire) and a benign corpus plus altered copies (must not),
+  walks a fixed refinement ladder, and proposes only rules that pass. Several techniques correctly end in `reject`.
+- **ir** builds a case from an alert: timeline, correlation, one grounded pivot, and a report where every line cites
+  the event it came from. Incomplete evidence can never be `unlikely`.
+All three are propose-only with no network tool; the rule language is a small verifiable Sigma subset, not full Sigma.
+Details and limits: [docs/HUNTER.md](docs/HUNTER.md).
 
 ## Assessment agent (v0.4.5)
 `assess` takes **one** IP, host name or URL, checks it against an authorised scope (owner, approver, expiry, exact

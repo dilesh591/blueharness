@@ -63,3 +63,22 @@ def classify_events(events: list[dict]) -> list[dict]:
             out.append({"ts": ev.get("ts"), "host": ev.get("host"), "event": ev.get("event"),
                         "tactic": hit[0], "technique": hit[1], "name": hit[2]})
     return out
+
+
+def event_id(ev: dict) -> str:
+    """Stable short id of an event, so every claim in a report can point at the evidence it came from."""
+    import hashlib
+    import json
+    return "E-" + hashlib.sha256(json.dumps(ev, sort_keys=True, default=str).encode()).hexdigest()[:8]
+
+
+def parse_ts(ev: dict):
+    """Epoch seconds of an event, or None when the timestamp is missing or unreadable."""
+    from datetime import datetime
+    try:
+        dt = datetime.fromisoformat(str(ev.get("ts")).replace("Z", "+00:00"))
+    except (ValueError, OSError, OverflowError):
+        return None
+    if dt.tzinfo is None:       # a time with no zone is ambiguous: it cannot be ordered against other sources
+        return None
+    return dt.timestamp()

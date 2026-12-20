@@ -1,6 +1,6 @@
 # v0.5 Hunter: working plan
 
-Status: **plan only, nothing built.** Written after v0.4.6. Ends with the decisions I need from you.
+Status: **built as v0.5.0** using the recommended decisions (own Sigma subset, separate `intel` and `detect` agents, no Rust). See [HUNTER.md](HUNTER.md) for what was delivered, what differs from this plan, and the limits. Original plan follows.
 
 ## Goal
 Three capabilities, all behind the existing gateway, all propose-only, all tested against attackers who control the

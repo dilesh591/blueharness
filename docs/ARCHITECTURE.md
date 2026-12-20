@@ -6,7 +6,7 @@ The LLM (or playbook) proposes; the **gateway** decides. No agent touches a syst
 ```
  Event (alert / email / CVE / cloud resource / assessment target)
         |
-     (no router yet; the CLI picks the agent)  -->  Agent (SOC | Phishing | Vuln | Cloud | VA)
+     (no router yet; the CLI picks the agent)  -->  Agent (SOC | Phishing | Vuln | Cloud | VA | Intel | Detect | IR)
                    |  proposes tool calls
                    v
    +-------------- GATEWAY ------------------------+
@@ -23,7 +23,7 @@ The LLM (or playbook) proposes; the **gateway** decides. No agent touches a syst
 ```
 
 **Status:** implemented today: gateway, policy, guard, audit, approval queue, SOC, phishing, vulnerability, cloud and
-assessment agents, eval and red team. **Not built yet:** router, IR and intel agents, LLM brain, GRC layer, and every
+assessment, threat-intel, detection and incident-response agents, eval and red team. **Not built yet:** router, LLM brain, GRC layer, and every
 real connector (SIEM, EDR, mail, ticketing, cloud APIs). The diagram above shows the target design; see the roadmap
 for when each part is planned.
 

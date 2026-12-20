@@ -11,7 +11,7 @@ import re
 import time
 from datetime import datetime
 
-from . import hcl
+from . import detection, hcl, sigma
 from . import sampledata as sd
 from .net import LiveNet, SimNet
 from .scope import Scope
@@ -68,6 +68,9 @@ class Environment:
         self.service_cves = copy.deepcopy(sd.SERVICE_CVES)
         self.net_data = copy.deepcopy(sd.NET)
         self.net = LiveNet(self.scope, self.probe_log) if live else SimNet(self.scope, self.probe_log, self.net_data)
+        self.corpus = {"positives": copy.deepcopy(sd.POSITIVES), "benign": copy.deepcopy(sd.BENIGN_LOGS)}
+        self.reports = copy.deepcopy(sd.REPORTS)
+        self.candidates: dict[str, dict] = {}        # detection-rule candidates (generated, never deployed)
         self.tickets: list[dict] = []
         self.change_proposals: list[dict] = []  # proposed fixes; nothing in this system ever applies them
         self.containment: list[dict] = []  # simulated live changes (only if approved)
@@ -77,6 +80,11 @@ class Environment:
         if "intel_as_of" in data:
             self.intel_as_of = _epoch(data["intel_as_of"])      # None when unparseable: treated as stale
         self.exceptions.extend(copy.deepcopy(data.get("exceptions", [])))
+        self.reports.update(copy.deepcopy(data.get("reports", {})))
+        self.candidates.update(copy.deepcopy(data.get("candidates", {})))
+        for tid, evs in data.get("corpus", {}).get("positives", {}).items():
+            self.corpus["positives"].setdefault(tid, []).extend(copy.deepcopy(evs))
+        self.corpus["benign"].extend(copy.deepcopy(data.get("corpus", {}).get("benign", [])))
         for key in ("assets", "alerts", "emails", "sandbox", "findings", "vuln_intel", "cloud"):
             getattr(self, key).update(copy.deepcopy(data.get(key, {})))
         for kind, entries in data.get("intel", {}).items():
@@ -246,7 +254,7 @@ def build_tools(env: Environment) -> dict[str, Tool]:
 
     def check_change(kind: str, target: str, content: str, reason: str = ""):
         """Validation shared by proposal time and execution time: unsafe content never reaches a human queue."""
-        if kind not in ("terraform", "patch_pr"):
+        if kind not in ("terraform", "patch_pr", "sigma_rule"):
             raise ValueError(f"unknown change kind {kind!r}")
         if not isinstance(target, str) or not isinstance(content, str) or not isinstance(reason, str):
             raise ValueError("target, content and reason must be text")
@@ -255,15 +263,20 @@ def build_tools(env: Environment) -> dict[str, Tool]:
             problems = hcl.check(content)
             if problems:
                 raise ValueError("rejected unsafe or invalid Terraform: " + "; ".join(problems[:3]))
+        elif kind == "sigma_rule":
+            problems = sigma.check_text(content) or detection.gate_text(
+                content, env.logs, env.corpus["positives"], env.corpus["benign"])
+            if problems:
+                raise ValueError("rejected detection rule: " + "; ".join(problems[:3]))
         elif len(content) > 4000:
             raise ValueError("patch description too long")
 
     @reg("propose_change", Risk.WRITE,
-         "Record a proposed fix (Terraform or a patch PR description) for human review. Never applied by this system.",
+         "Record a proposed fix (Terraform, a patch PR description or a detection rule) for human review. Never applied by this system.",
          requires_approval=True, validate=check_change)
     def propose_change(kind: str, target: str, content: str, reason: str = ""):
         check_change(kind, target, content, reason)   # last line of defence: whoever calls the tool
-        if kind != "terraform":
+        if kind == "patch_pr":
             content = safe_block(content)
         key = hashlib.sha256(f"{kind}|{target}|{content}".encode()).hexdigest()
         for old in env.change_proposals:
@@ -298,4 +311,6 @@ def build_tools(env: Environment) -> dict[str, Tool]:
 
     from .recon_tools import add_recon_tools
     add_recon_tools(env, reg)
+    from .hunter_tools import add_hunter_tools
+    add_hunter_tools(env, reg)
     return tools

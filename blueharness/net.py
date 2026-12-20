@@ -22,7 +22,7 @@ from concurrent.futures import ThreadPoolExecutor
 
 from .scope import Scope, ScopeError
 
-UA = "BlueHarness-VA/0.4.6 (authorized security assessment; contact: see scope owner)"
+UA = "BlueHarness-VA/0.5.0 (authorized security assessment; contact: see scope owner)"
 MAX_PORTS = 100
 MAX_BODY = 32_768
 ALLOWED_PATHS = ("/", "/robots.txt", "/.git/HEAD", "/.env", "/server-status", "/admin", "/.well-known/security.txt")

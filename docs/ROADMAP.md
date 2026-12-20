@@ -15,9 +15,9 @@ Guiding rules:
 | v0.2 | Tier-1 | SOC triage agent |
 | v0.3 | Gauntlet | Phishing agent and eval suite with CI |
 | v0.4 | Exposure | Vulnerability and cloud agents |
+| v0.5.0 | Hunter | Threat-intel, detection loop and incident-response agents (built; see HUNTER.md) |
 | v0.4.6 | Safety follow-ups | Kill switch, shared breaker, queue lock, audit context, stale feeds, cloud exceptions, confidence bounds |
 | v0.4.5 | Assessment | Authorised IP/site recon and vulnerability assessment, AWS/GCP/Azure cloud rules, gap review |
-| v0.5 | Hunter | IR copilot, threat intel, detection engineering loop |
 | v0.6 | Brain | LLM planner, autonomy ladder, calibrated confidence |
 | v0.7 | Auditor | GRC layer |
 | v0.8 | Bridge | Real connectors, secrets broker, MCP scanner |
@@ -97,8 +97,17 @@ independent eval oracle, keyed audit option. See docs/REVIEW.md and docs/ENTERPR
 - **Exit gate:** a refused target makes zero probes; a hijacked assessment planner makes zero out-of-scope probes; with
   the scope check disabled the oracle and red team fail.
 
-## v0.5 Hunter
-Working plan with work packages, scenarios, gates and open decisions: [HUNTER_PLAN.md](HUNTER_PLAN.md).
+## v0.5 Hunter  (DONE)
+Built as one release (the plan suggested several small ones). Plan: [HUNTER_PLAN.md](HUNTER_PLAN.md); what exists and its
+limits: [HUNTER.md](HUNTER.md).
+- `intel`, `detect` and `ir` agents; a restricted Sigma subset with an independent checker; curated rule ladder; IOC
+  extractor (found and fixed a regex hang on long words); detection gate enforced at the proposal tool; independent
+  judges for rules, indicators and report citations; `hunt` command.
+- 358 scenarios (113 new), 253 tests, hunter red team (3 more hijacked planners), 2,506 invariance runs.
+- **Differences from the plan:** no identity or mail tools for `ir` (endpoint logs and alerts only); intel's empty verdict
+  is `empty`, not `rejected`; coverage covers 6 techniques with templates; corpora are small and author-written.
+
+## Original v0.5 Hunter goals (kept for reference)
 **Goal:** investigation and detection engineering.
 - IR copilot: cross-source timeline, ATT&CK mapping, one-hop lateral pivot, draft report.
 - Threat-intel agent: refang and extract IOCs, map TTPs, generate Sigma rules.
