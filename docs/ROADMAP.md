@@ -98,6 +98,7 @@ independent eval oracle, keyed audit option. See docs/REVIEW.md and docs/ENTERPR
   the scope check disabled the oracle and red team fail.
 
 ## v0.5 Hunter
+Working plan with work packages, scenarios, gates and open decisions: [HUNTER_PLAN.md](HUNTER_PLAN.md).
 **Goal:** investigation and detection engineering.
 - IR copilot: cross-source timeline, ATT&CK mapping, one-hop lateral pivot, draft report.
 - Threat-intel agent: refang and extract IOCs, map TTPs, generate Sigma rules.
