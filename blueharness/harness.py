@@ -37,6 +37,10 @@ class Harness:
         self.policy = policy or Policy(protected_targets=base)
         self.tools = build_tools(self.env)
         profiles = {name: cls.profile for name, cls in AGENTS.items()}
+        profiles["investigator"] = AgentProfile(          # the AI-first investigator (engine/): its model phase gets the -llm twin below
+            name="investigator", max_risk=Risk.CONTAIN, max_calls=40,
+            allowed_tools=frozenset({"get_alert", "get_asset", "search_logs", "find_related_alerts", "intel_lookup",
+                                     "create_ticket", "isolate_host"}))
         for name, base_p in list(profiles.items()):      # the read-only twin a model-driven phase of each agent runs under
             profiles[name + "-llm"] = AgentProfile(
                 name=name + "-llm", max_risk=Risk.READ, max_calls=12,
