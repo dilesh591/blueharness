@@ -51,6 +51,29 @@ Docker compose ships four services: panel, runner, egress proxy, Postgres (plus 
 - **As fallback and baseline:** deterministic playbooks remain the floor the verdict never goes below and the answer when
   the model is unavailable, over budget or invalid.
 
+## Languages: Go for the core, Python for the analysis tools (decision: use both)
+| Go (the platform) | Python (analysis sidecar, reused from the harness) |
+|---|---|
+| API server, engine, planner and worker scheduling (goroutines) | indicator extraction from threat reports (`iocs`) |
+| **the gateway**: allowlists, handles and trust classes, validators, budgets, approvals, kill switch | detection-rule subset, testing and refinement (`sigma`, `detection`, `rulebook`) |
+| hash-chained audit log, case store, config | cloud rules for AWS, GCP and Azure and Terraform fix generation (`cloudrules`, `hcl`) |
+| scope gate and any active network probing | vulnerability scoring (`vuln`), ATT&CK mapping, log classification (`attack`) |
+| connectors (AWS first), provider clients with failover | GRC mapping and report building (new) |
+| guard scan of every tool result (Go's regexp is linear-time, so it cannot hang on hostile input) | |
+
+How they talk: the sidecar is a small HTTP service on an internal-only container network with no internet and no
+credentials. Each Python capability is registered in Go as a **tool** with a schema, a risk tier and a validator, so every
+call still passes the gateway, and every answer is treated as untrusted data. Go never trusts Python's output for a safety
+decision; Python never holds secrets or reaches a connector.
+
+Why this split: the one place that must never be bypassed (the gateway) is written once, in the typed, concurrent language;
+the large body of tested analysis logic is reused instead of rewritten. Costs: two languages to build and test, a JSON
+contract between them, and a container image for each. Rule of thumb: if it enforces safety or schedules work it is Go; if
+it analyses data it may be Python.
+
+Stage impact: P0 and P1 are Go (gateway, audit, engine); a new **P1b** adds the Python tool bridge and ports the existing
+scenarios as contract tests; connectors (P2) and the console (P3) are unchanged.
+
 ## Stages (each ends with tests that run on this machine and a pushed commit)
 | Stage | Contents |
 |---|---|
