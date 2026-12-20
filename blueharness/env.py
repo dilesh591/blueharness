@@ -59,6 +59,8 @@ class Environment:
         self.sandbox = copy.deepcopy(sd.SANDBOX)
         self.findings = copy.deepcopy(sd.FINDINGS)
         self.clock = clock
+        self.synthetic = True        # every record here is lab data; a connector for real data must set this False
+        self.reader_log: list[dict] = []
         self.vuln_intel = copy.deepcopy(sd.VULN_INTEL)
         self.intel_as_of = clock()               # the simulated feed counts as refreshed when the lab starts
         self.exceptions = copy.deepcopy(sd.EXCEPTIONS)

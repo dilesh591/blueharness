@@ -45,6 +45,31 @@ class Harness:
         self.gateway = Gateway(self.tools, profiles, self.policy, approver or ProposeOnly(),
                                self.audit, self.queue, **kwargs)
 
+    def attach_llm(self, provider, model: str | None = None):
+        """Attach a model provider. Everything the model does goes through the session (budgets, redaction, ledger)."""
+        from .llm.reader import SYSTEM
+        from .llm.session import LLMSession, template_hash
+        self.llm = LLMSession(self, provider, model, template_hash(SYSTEM))
+        return self.llm
+
+    def shadow_read(self, kind: str, record: dict, label: str = "shadow"):
+        """Run the reader on one record and RECORD the labels. Nothing in any decision changes (shadow mode)."""
+        from .llm.reader import read
+        from .types import RunContext
+        import uuid
+        if getattr(self, "llm", None) is None:
+            raise RuntimeError("no model attached")
+        ctx = RunContext(uuid.uuid4().hex[:16], f"{label}-llm", f"reader:{kind}", model_driven=True)
+        self.audit.append({"event": "run_start", "run": ctx.run_id, "agent": ctx.agent, "task": f"reader:{kind}",
+                           **self.gateway.context()})
+        res = read(self.llm, ctx, kind, record)
+        entry = {"kind": kind, **res.signal(), "notes": res.notes}
+        self.env.reader_log.append(entry)
+        self.audit.append({"event": "reader_shadow", "run": ctx.run_id, "agent": ctx.agent, **{
+            "kind": kind, "labels": res.labels, "valid": res.valid, "consistent": res.consistent}})
+        self.gateway.end_run(ctx.run_id)
+        return res
+
     def rank(self, agent: str, tasks) -> list[Report]:
         """Run several items and return the reports ordered by score, highest risk first."""
         reports = [self.run(agent, t) for t in tasks]

@@ -64,6 +64,10 @@ def main(argv=None) -> int:
     asm.add_argument("--approver", choices=APPROVERS, default="propose")
     asm.add_argument("--audit", default=".blueharness/audit.jsonl")
     asm.add_argument("--json", action="store_true")
+    sh = sub.add_parser("shadow", help="run the model READER on an alert in shadow mode (records labels, changes nothing)")
+    sh.add_argument("alert_id")
+    sh.add_argument("--provider", choices=["mock", "mock-obedient"], default="mock")
+    sh.add_argument("--audit", default=".blueharness/audit.jsonl")
     hp = sub.add_parser("hunt", help="threat report -> candidate rules -> detection tests -> proposals for a human")
     hp.add_argument("report", help="report id, for example RPT-5001")
     hp.add_argument("--approver", choices=APPROVERS, default="propose")
@@ -185,6 +189,18 @@ def main(argv=None) -> int:
 
     if a.cmd == "assess":
         return _assess(a)
+    if a.cmd == "shadow":
+        from .llm.mocks import HeuristicLabeler, ObedientLabeler
+        from .llm.provider import MockProvider
+        h = Harness(approver=DenyAll(), audit_path=a.audit)
+        h.attach_llm(MockProvider(ObedientLabeler if a.provider == "mock-obedient" else HeuristicLabeler))
+        if a.alert_id not in h.env.alerts:
+            print("unknown alert")
+            return 2
+        res = h.shadow_read("alert", h.env.alerts[a.alert_id])
+        print(json.dumps(res.signal(), indent=2))
+        print("notes: " + ("; ".join(res.notes) or "none") + "; shadow mode: no decision was changed")
+        return 0
     if a.cmd == "hunt":
         if a.approver == "auto":
             print("WARNING: --approver auto approves every proposal without a human. Lab use only.", file=sys.stderr)
